@@ -11,6 +11,7 @@ import type { BroadcastPlaylistSlideshow } from "../../shared/slideshow";
 const globals = globalThis as unknown as Record<string, unknown>;
 let createRoot: typeof import("react-dom/client").createRoot;
 let LayerRenderer: typeof import("./layer-renderer").LayerRenderer;
+let SyncContext: typeof import("./now-playing-context").SyncContext;
 let dom: JSDOM;
 let container: HTMLDivElement;
 let root: Root;
@@ -28,10 +29,14 @@ const item = (id: string, kind: PlaylistItemSummary["kind"], durationSeconds: nu
   event: null,
 });
 
-function renderLayer(items: PlaylistItemSummary[], slideshow?: BroadcastPlaylistSlideshow) {
+function renderLayer(
+  items: PlaylistItemSummary[],
+  slideshow?: BroadcastPlaylistSlideshow,
+  sync: import("./now-playing-context").SyncInfo | null = null,
+) {
   act(() => {
     root.render(
-      createElement(LayerRenderer, {
+      createElement(SyncContext.Provider, { value: sync }, createElement(LayerRenderer, {
         layer: videoLayer,
         drawerOpen: false,
         playlistItemsByPlaylistId: { p1: items },
@@ -47,8 +52,18 @@ function renderLayer(items: PlaylistItemSummary[], slideshow?: BroadcastPlaylist
         footerOpen: false,
         tickerEnabled: false,
         timeZone: "America/Sao_Paulo",
-      } as never),
+      } as never)),
     );
+  });
+}
+
+async function loadShownImages() {
+  for (const image of Array.from(container.querySelectorAll("img"))) {
+    Object.defineProperty(image, "naturalWidth", { value: 1920, configurable: true });
+    Object.defineProperty(image, "naturalHeight", { value: 1080, configurable: true });
+  }
+  await act(async () => {
+    for (const image of Array.from(container.querySelectorAll("img"))) image.dispatchEvent(new dom.window.Event("load"));
   });
 }
 
@@ -60,6 +75,7 @@ beforeAll(async () => {
   globals.IS_REACT_ACT_ENVIRONMENT = true;
   ({ createRoot } = await import("react-dom/client"));
   ({ LayerRenderer } = await import("./layer-renderer"));
+  ({ SyncContext } = await import("./now-playing-context"));
 });
 
 afterAll(() => {
@@ -123,5 +139,33 @@ describe("PlaylistLayer with an images-only playlist", () => {
     renderLayer([item("page-1", "webpage", 60)]);
 
     expect(container.textContent).toContain("Nenhum conteúdo programado");
+  });
+
+  // v1.13.2 — ordem aleatória por tela anda sozinha no navegador: nada de POST sync-advance por foto
+  // (com 2s por foto e 6 telas, a ida e volta ao servidor não fechava a tempo).
+  it("advances on its own clock in per-screen random order, without calling the server", async () => {
+    const fetchSpy = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+    vi.stubGlobal("fetch", fetchSpy);
+    const items = Array.from({ length: 5 }, (_, i) => item(`img-${i}`, "image", 2));
+    renderLayer(items, undefined, { token: "tok", playlistId: "p1", itemIndex: 3, itemId: "img-3", elapsedMs: 0, perOutput: true });
+
+    const shownSources = () =>
+      Array.from(container.querySelectorAll("img"))
+        .filter((image) => (image.parentElement as HTMLElement).style.opacity !== "0")
+        .map((image) => image.getAttribute("src"));
+    // Começa do primeiro item da ordem que o servidor mandou (não do itemIndex do cursor antigo).
+    expect(shownSources()).toContain("/api/broadcast/stream/img-0?v=display");
+
+    const seen = new Set<string>();
+    for (let step = 0; step < 12; step += 1) {
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+      await loadShownImages();
+      for (const src of shownSources()) if (src) seen.add(src);
+    }
+    expect(seen.size).toBeGreaterThan(3); // andou por várias fotos, inclusive virando a volta
+    expect(fetchSpy).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
   });
 });

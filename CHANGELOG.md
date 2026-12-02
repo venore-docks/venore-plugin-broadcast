@@ -4,6 +4,17 @@ Todas as mudanças notáveis do Broadcast Studio (`@venore/plugin-broadcast`), p
 livre — este arquivo é pra alguém entender rápido "o que mudou de X pra Y" sem entrar no `git log`;
 as tags no GitHub continuam sendo a fonte exata de cada release.
 
+## v1.13.2
+
+- **Ordem aleatória por tela anda sozinha no navegador.** Com fotos de 2s, a TV avisava o servidor a cada troca
+  (POST sync-advance → evento SSE → GET do estado inteiro, 700 itens) — em 6 telas isso não fechava a tempo e
+  pesava no mini PC. Agora, com "Ordem aleatória em cada tela", o servidor só manda a ordem sorteada desta
+  tela; a TV troca de foto pelo próprio relógio e sorteia a ordem de cada volta seguinte ela mesma. As telas
+  continuam fora de sincronia (tempo variando ±10% por tela + primeiro item com fração sorteada do tempo).
+  Playlists sincronizadas não mudam.
+- **Pré-carrega as próximas 4 fotos** (antes só a próxima), atravessando o fim da volta, e mantém até 8 fotos
+  decodificadas na memória do navegador.
+
 ## v1.13.1
 
 - **Troca de foto sem piscar.** Antes, na troca, a foto nova entrava antes de carregar e decodificar, e a tela

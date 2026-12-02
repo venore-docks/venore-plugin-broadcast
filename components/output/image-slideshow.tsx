@@ -45,44 +45,55 @@ function isKnownPortrait(itemId: string): boolean {
   return size ? size.height > size.width : false;
 }
 
-// Pré-carrega e decodifica a PRÓXIMA foto enquanto a atual está na tela (v1.13) — antes ela só
-// começava a baixar no instante da troca, e algumas "demoravam pra carregar". img.decode() deixa o
-// bitmap pronto, então a troca não decodifica nada na hora (era o pico que travava o mini PC).
+// Pré-carrega e decodifica as PRÓXIMAS fotos enquanto a atual está na tela (v1.13: só a próxima;
+// v1.13.2: várias, com 2s por foto não dava tempo). img.decode() deixa o bitmap pronto, então a troca
+// não decodifica nada na hora (era o pico que travava o mini PC). As Image ficam guardadas num
+// cache de módulo (até PRELOADED_IMAGES_MAX fotos): manter a referência mantém o bitmap decodificado
+// na memória do navegador, e o arquivo continua no cache HTTP (Cache-Control da rota de stream).
 // O fundo borrado ("blur") vai sempre junto: é minúsculo e a foto em retrato usa ele mesmo com a
 // tela no modo "preencher".
-function usePreloadImage(itemId: string | null | undefined) {
-  useEffect(() => {
-    if (!itemId || typeof Image === "undefined") return;
-    const images: HTMLImageElement[] = [];
-    for (const variant of ["display", "blur"] as const) {
-      const image = new Image();
-      image.decoding = "async";
-      image.src = imageStreamUrl(itemId, variant);
-      const decoded = image.decode ? image.decode() : Promise.resolve();
-      decoded
-        .then(() => {
-          if (variant === "display") rememberImageSize(itemId, image);
-        })
-        .catch(() => {
-          // falha de rede/decode no pré-carregamento não importa: o <img> de verdade tenta de novo
-        });
-      images.push(image);
-    }
-    return () => {
-      // Solta a referência; o arquivo continua no cache HTTP do navegador.
-      for (const image of images) image.src = "";
-    };
-  }, [itemId]);
+const PRELOADED_IMAGES_MAX = 8;
+const preloadedImages = new Map<string, HTMLImageElement[]>();
+
+function preloadImage(itemId: string) {
+  const existing = preloadedImages.get(itemId);
+  if (existing) {
+    // Reusa: só move pro fim (mais recente) da ordem de despejo.
+    preloadedImages.delete(itemId);
+    preloadedImages.set(itemId, existing);
+    return;
+  }
+  const images: HTMLImageElement[] = [];
+  for (const variant of ["display", "blur"] as const) {
+    const image = new Image();
+    image.decoding = "async";
+    image.src = imageStreamUrl(itemId, variant);
+    const decoded = image.decode ? image.decode() : Promise.resolve();
+    decoded
+      .then(() => {
+        if (variant === "display") rememberImageSize(itemId, image);
+      })
+      .catch(() => {
+        // falha de rede/decode no pré-carregamento não importa: o <img> de verdade tenta de novo
+      });
+    images.push(image);
+  }
+  preloadedImages.set(itemId, images);
+  while (preloadedImages.size > PRELOADED_IMAGES_MAX) {
+    const oldest = preloadedImages.keys().next().value;
+    if (oldest === undefined) break;
+    preloadedImages.delete(oldest);
+  }
 }
 
-// Uma imagem do slideshow: wrapper (animação de ENTRADA/SAÍDA da transição) > [fundo borrado] +
-// <img> (animação de MOVIMENTO, estilo Ken Burns). Dois elementos separados porque os dois
-// `transform` não podem coexistir no mesmo nó. Os @keyframes vivem em output-canvas.tsx (<style>
-// único do canvas); o movimento lê --kb-from/--kb-to por custom property — engine antiga sem var()
-// em @keyframes degrada pra imagem parada, nunca pra tela quebrada.
-//
-// A imagem que SAI continua montada (mesmo key, mesmo nó DOM) por transitionMs com a animação de
-// movimento rodando — por isso slideMotionDurationMs soma a transição à duração de exibição.
+function usePreloadImages(itemIds: string[]) {
+  const signature = itemIds.join(",");
+  useEffect(() => {
+    if (!signature || typeof Image === "undefined") return;
+    for (const itemId of signature.split(",")) preloadImage(itemId);
+  }, [signature]);
+}
+
 // "incoming" (v1.13.1): a foto que vai entrar, montada escondida (opacidade 0, por baixo, movimento
 // parado) só pra carregar e decodificar. Quando fica pronta (onReady) a pilha promove ela a
 // "current" — mesmo key, mesmo nó DOM, então não baixa nem decodifica de novo.
@@ -261,18 +272,18 @@ export function ImageSlideStack({
   objectFitClassName,
   showBlurFill,
   single,
-  nextImageItemId = null,
+  upcomingImageItemIds = [],
 }: {
   slide: ImageSlideInfo;
   settings: BroadcastPlaylistSlideshow;
   objectFitClassName: string;
   showBlurFill: boolean;
   single: boolean;
-  // Próximo item SE for imagem — pré-carregado enquanto este está na tela.
-  nextImageItemId?: string | null;
+  // Próximas imagens desta tela (na ordem em que vão tocar) — pré-carregadas enquanto esta está na tela.
+  upcomingImageItemIds?: string[];
 }) {
   const frozen = useContext(FreezeContext);
-  usePreloadImage(nextImageItemId === slide.itemId ? null : nextImageItemId);
+  usePreloadImages(upcomingImageItemIds.filter((itemId) => itemId !== slide.itemId));
   const [shown, setShown] = useState<ImageSlideInfo>(slide);
   const [incoming, setIncoming] = useState<ImageSlideInfo | null>(null);
   const [leaving, setLeaving] = useState<{ info: ImageSlideInfo; effect: SlideshowConcreteTransition | "none" } | null>(null);

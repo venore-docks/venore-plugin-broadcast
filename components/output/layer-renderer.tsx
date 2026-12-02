@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Clock, MapPin } from "lucide-react";
 import { Progress } from "@venore/plugin-sdk/ui";
 // Importa direto de contracts/ e shared/, nunca do barrel (@/plugins/broadcast) — este é um "use
@@ -588,8 +588,36 @@ function VideoSlide({
   );
 }
 
+// Embaralhamento determinístico (mesma semente → mesma ordem) — usado na ordem aleatória por tela
+// para sortear a ordem de cada volta no próprio navegador (v1.13.2). Determinístico porque o
+// estado chega de novo a cada refetch (array novo) e a ordem da volta atual não pode mudar no meio.
+function seededRandom(seedText: string): () => number {
+  let state = 2166136261;
+  for (let i = 0; i < seedText.length; i += 1) state = Math.imul(state ^ seedText.charCodeAt(i), 16777619);
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function seededShuffle<T>(list: T[], seedText: string): T[] {
+  const random = seededRandom(seedText);
+  const result = [...list];
+  for (let i = result.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(random() * (i + 1));
+    [result[i], result[j]] = [result[j], result[i]];
+  }
+  return result;
+}
+
+// Quantas imagens à frente a TV pré-carrega e decodifica (v1.13.2) — com 2s por foto, só a próxima
+// não dava tempo.
+const PRELOAD_AHEAD = 4;
+
 function PlaylistLayer({
-  items,
+  items: serverItems,
   newsArticles,
   slideshow = DEFAULT_PLAYLIST_SLIDESHOW,
   fillMode = "contain",
@@ -628,13 +656,32 @@ function PlaylistLayer({
   // contagem automática a partir do clique (ver comentário na definição do hook).
   const [manualTick, setManualTick] = useState(0);
   const videoRef = useRef<HTMLVideoElement>(null);
+
+  // Ordem aleatória por tela (v1.13.2): a TV anda SOZINHA, pelo próprio relógio — sem avisar o
+  // servidor a cada item. Pedido explícito: "O tempo entre cada imagem é 2s" e "a ideia do cache é
+  // ser no próprio navegador" — com 2s por foto, o ciclo antigo (POST sync-advance → evento SSE →
+  // GET do estado inteiro, 700 itens) a cada troca, em 6 telas, não fechava a tempo e pesava no
+  // mini PC. O servidor só manda a ordem sorteada desta tela (volta 0); as voltas seguintes são
+  // sorteadas aqui (seededShuffle, semente desta montagem + nº da volta). Fora de sincronia entre
+  // telas: variação de tempo por tela já vem do servidor + fase inicial sorteada abaixo.
+  const rawSync = useContext(SyncContext);
+  const perOutput = rawSync?.perOutput === true;
+  const [round, setRound] = useState(0);
+  const [roundSeed] = useState(() => Math.floor(Math.random() * 1_000_000_000));
+  // Fração do tempo do PRIMEIRO item (0.15–1): cada tela começa num ponto diferente do relógio.
+  const [firstItemFactor] = useState(() => 0.15 + Math.random() * 0.85);
+  const items = useMemo(
+    () => (perOutput && round > 0 ? seededShuffle(serverItems, `${roundSeed}:${round}`) : serverItems),
+    [perOutput, round, roundSeed, serverItems],
+  );
   const slides = buildPlaylistSlides(items);
 
   // Reprodução sincronizada de grupo (v1.8): quando não-null, o índice vem do servidor (sync.
   // itemIndex) e o avanço vira um POST em /api/broadcast/output/<token>/sync-advance — o servidor
   // avança o cursor e manda "sync-changed", e a TV pega o item novo no refetch. syncReportedForRef
-  // garante um report por item (onEnded + watchdog não spammam).
-  const sync = useContext(SyncContext);
+  // garante um report por item (onEnded + watchdog não spammam). Ordem aleatória por tela não
+  // passa por aqui (sync = null): anda local.
+  const sync = perOutput ? null : rawSync;
   const syncReportedForRef = useRef<string | null>(null);
   const reportSyncEnd = (itemId: string) => {
     if (!sync || syncReportedForRef.current === itemId) return;
@@ -657,7 +704,15 @@ function PlaylistLayer({
   // Índice efetivo: do servidor quando sincronizado (clamp pra não estourar se a playlist mudou
   // entre o cursor e este refetch), local caso contrário.
   const effectiveIndex = sync ? Math.min(Math.max(sync.itemIndex, 0), Math.max(slides.length - 1, 0)) : index % Math.max(slides.length, 1);
-  const advance = () => setIndex((previous) => (previous + 1) % slides.length);
+  const advance = () => {
+    if (perOutput && index + 1 >= slides.length) {
+      // Fim da volta: sorteia a próxima ordem (seededShuffle com o nº da volta) e recomeça.
+      setRound((previous) => previous + 1);
+      setIndex(0);
+      return;
+    }
+    setIndex((previous) => (previous + 1) % slides.length);
+  };
   const current = slides.length > 0 ? slides[effectiveIndex] : null;
   // Bloco de notícias sem nenhuma manchete, ou evento "em destaque" cujo evento referenciado sumiu
   // (apagado depois do item ter sido criado na playlist — ver classifyPlaylistItem), não têm o que
@@ -681,18 +736,15 @@ function PlaylistLayer({
     if (sync) reportSyncEnd(items[effectiveIndex]?.id ?? sync.itemId);
     else advance();
   };
-  // Ordem aleatória por tela (v1.12.1): cada item conta o tempo que FALTA no relógio do servidor
-  // (duração - elapsedMs), reiniciando a cada item — é assim que a fase sorteada do primeiro item e a
-  // variação de tempo por tela (runtime/shuffle-cursor.ts) chegam de fato na troca de foto. Sem isso
-  // o timer seguiria o ritmo de quando a TV montou, e as telas trocariam juntas. Sincronizado e
-  // local continuam como sempre.
-  const perOutputSync = sync?.perOutput === true;
-  const perOutputRemainingMs = perOutputSync && sync ? Math.max(1000, timedDurationMs - sync.elapsedMs) : timedDurationMs;
+  // Ordem aleatória por tela: o timer reinicia a cada item (cada um tem o próprio tempo, com a
+  // variação por tela vinda do servidor) e o primeiro item da montagem dura só uma fração sorteada —
+  // é o que espalha as trocas das telas no tempo. Sincronizado e local continuam como sempre.
+  const isFirstPerOutputItem = perOutput && round === 0 && index === 0 && manualTick === 0;
   useTimedAdvance(
-    perOutputSync ? perOutputRemainingMs : timedDurationMs,
+    isFirstPerOutputItem ? Math.max(500, Math.round(timedDurationMs * firstItemFactor)) : timedDurationMs,
     onItemEnd,
     timedActive && !frozen,
-    perOutputSync ? `${manualTick}|${current?.key ?? ""}` : manualTick,
+    perOutput ? `${manualTick}|${round}|${current?.key ?? ""}` : manualTick,
   );
   const advanceUnlessFrozen = onItemEnd;
 
@@ -764,9 +816,22 @@ function PlaylistLayer({
   // (ver o comentário "Fim da faixa preta" logo abaixo). `relative` no elemento da frente garante que ele pinte por cima
   // desse fundo absoluto (ambos z-index auto, ordem no DOM decide — o da frente vem depois).
   const objectFitClassName = fillMode === "cover" ? "object-cover" : "object-contain";
-  // Próximo slide na ordem DESTA tela (na ordem aleatória por tela os itens já vêm sorteados) —
-  // a pilha de imagens pré-carrega a foto dele (v1.13).
-  const nextSlide = slides.length > 1 ? slides[(effectiveIndex + 1) % slides.length] : null;
+  // Próximas imagens na ordem DESTA tela — a pilha pré-carrega e decodifica (v1.13: a próxima;
+  // v1.13.2: as PRELOAD_AHEAD próximas, atravessando o fim da volta com a ordem da volta seguinte).
+  const upcomingImageItemIds = (() => {
+    if (slides.length < 2) return [];
+    const nextRoundSlides =
+      perOutput && effectiveIndex + PRELOAD_AHEAD >= slides.length
+        ? buildPlaylistSlides(seededShuffle(serverItems, `${roundSeed}:${round + 1}`))
+        : slides;
+    const ids: string[] = [];
+    for (let offset = 1; offset <= PRELOAD_AHEAD && offset < slides.length; offset += 1) {
+      const position = effectiveIndex + offset;
+      const slide = position < slides.length ? slides[position] : nextRoundSlides[position - slides.length];
+      if (slide?.kind === "image") ids.push(slide.itemId);
+    }
+    return ids;
+  })();
   const content =
     current.kind === "video" ? (
       <VideoSlide
@@ -792,7 +857,7 @@ function PlaylistLayer({
         objectFitClassName={objectFitClassName}
         showBlurFill={fillMode === "contain"}
         single={slides.length === 1}
-        nextImageItemId={nextSlide?.kind === "image" ? nextSlide.itemId : null}
+        upcomingImageItemIds={upcomingImageItemIds}
       />
     ) : current.kind === "webpage" ? (
       <WebpageSlide
