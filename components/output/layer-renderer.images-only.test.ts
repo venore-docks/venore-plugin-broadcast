@@ -85,7 +85,7 @@ describe("PlaylistLayer with an images-only playlist", () => {
     renderLayer([item("img-1", "image"), item("img-2", "image")]);
 
     expect(container.textContent).not.toContain("Nenhum conteúdo programado");
-    expect(container.querySelector('img[src="/api/broadcast/stream/img-1"]')).not.toBeNull();
+    expect(container.querySelector('img[src="/api/broadcast/stream/img-1?v=display"]')).not.toBeNull();
   });
 
   it("advances to the next image after its duration and runs the configured transition", () => {
@@ -101,15 +101,15 @@ describe("PlaylistLayer with an images-only playlist", () => {
     });
 
     const sources = Array.from(container.querySelectorAll("img")).map((image) => image.getAttribute("src"));
-    expect(sources).toContain("/api/broadcast/stream/img-2");
+    expect(sources).toContain("/api/broadcast/stream/img-2?v=display");
     // durante a transição a anterior ainda está por baixo
-    expect(sources).toContain("/api/broadcast/stream/img-1");
+    expect(sources).toContain("/api/broadcast/stream/img-1?v=display");
 
     act(() => {
       vi.advanceTimersByTime(600 + 200);
     });
     const after = Array.from(container.querySelectorAll("img")).map((image) => image.getAttribute("src"));
-    expect(after).toEqual(["/api/broadcast/stream/img-2"]);
+    expect(after).toEqual(["/api/broadcast/stream/img-2?v=display"]);
   });
 
   it("still shows the standby screen for a playlist with neither video nor image", () => {

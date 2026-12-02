@@ -1,6 +1,6 @@
 {
   "name": "@venore/plugin-broadcast",
-  "version": "1.12.1",
+  "version": "1.13.0",
   "description": "Broadcast Studio — composição de cenas em camadas com saída para TV (plugin do Venore Docks).",
   "private": true,
   "type": "module",
@@ -13,10 +13,17 @@
     "./package.json": "./package.json"
   },
   "//": "@venore/plugin-sdk NÃO é peerDependency — resolve pelo alias de tsconfig do host (src/sdk), não pelo npm. Listar aqui faz o npm tentar baixar do registry.",
+  "//sharp": "sharp é opcional: reduz as fotos do slideshow para a TV (runtime/image-cache.ts) — o Next já o instala. Sem ele a TV recebe a foto original.",
   "peerDependencies": {
     "drizzle-orm": ">=0.45",
     "next": ">=16",
-    "react": ">=19"
+    "react": ">=19",
+    "sharp": ">=0.33"
+  },
+  "peerDependenciesMeta": {
+    "sharp": {
+      "optional": true
+    }
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

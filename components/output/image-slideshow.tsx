@@ -22,6 +22,36 @@ const SLIDE_LEAVE_CLEANUP_MARGIN_MS = 80;
 
 export type ImageSlideInfo = { key: string; itemId: string; durationSeconds: number };
 
+// Cópias do cache de imagens (v1.13, runtime/image-cache.ts): "display" = foto reduzida pra tela,
+// "blur" = miniatura já borrada e escurecida pro fundo do letterbox. Sem sharp no servidor, a rota
+// devolve o original nas duas — a TV não precisa saber.
+export function imageStreamUrl(itemId: string, variant: "display" | "blur"): string {
+  return `/api/broadcast/stream/${itemId}?v=${variant}`;
+}
+
+// Pré-carrega e decodifica a PRÓXIMA foto enquanto a atual está na tela (v1.13) — antes ela só
+// começava a baixar no instante da troca, e algumas "demoravam pra carregar". img.decode() deixa o
+// bitmap pronto, então a troca não decodifica nada na hora (era o pico que travava o mini PC).
+function usePreloadImage(itemId: string | null | undefined, withBlur: boolean) {
+  useEffect(() => {
+    if (!itemId || typeof Image === "undefined") return;
+    const images: HTMLImageElement[] = [];
+    for (const variant of withBlur ? (["display", "blur"] as const) : (["display"] as const)) {
+      const image = new Image();
+      image.decoding = "async";
+      image.src = imageStreamUrl(itemId, variant);
+      image.decode?.().catch(() => {
+        // falha de rede/decode no pré-carregamento não importa: o <img> de verdade tenta de novo
+      });
+      images.push(image);
+    }
+    return () => {
+      // Solta a referência; o arquivo continua no cache HTTP do navegador.
+      for (const image of images) image.src = "";
+    };
+  }, [itemId, withBlur]);
+}
+
 // Uma imagem do slideshow: wrapper (animação de ENTRADA/SAÍDA da transição) > [fundo borrado] +
 // <img> (animação de MOVIMENTO, estilo Ken Burns). Dois elementos separados porque os dois
 // `transform` não podem coexistir no mesmo nó. Os @keyframes vivem em output-canvas.tsx (<style>
@@ -55,7 +85,7 @@ function ImageSlideLayer({
 }) {
   const motion = buildSlideMotion(settings.motion, settings.motionStrength, info.itemId);
   const playState = paused ? "paused" : "running";
-  const src = `/api/broadcast/stream/${info.itemId}`;
+  const src = imageStreamUrl(info.itemId, "display");
 
   // Crossfade/zoom/cortina: o slide que sai só fica ABAIXO até ser coberto (sem animação própria).
   // Só o "deslizar" empurra o que sai pra fora.
@@ -91,12 +121,15 @@ function ImageSlideLayer({
     >
       {showBlurFill && (
         // eslint-disable-next-line @next/next/no-img-element
+        // Miniatura já borrada/escurecida no servidor (v1.13): antes era a foto inteira com
+        // filter: blur(24px) em tela cheia — o filtro mais caro que dá pra pedir a uma iGPU.
         <img
-          src={src}
+          src={imageStreamUrl(info.itemId, "blur")}
           alt=""
           aria-hidden
+          decoding="async"
           className="pointer-events-none absolute inset-0 h-full w-full object-cover"
-          style={{ filter: "blur(24px) brightness(0.6)", transform: "scale(1.1)" }}
+          style={{ transform: "scale(1.1)" }}
         />
       )}
       {/* fonte é a rota de stream do plugin (arquivo local ou Blob), não um asset estático do bundle. */}
@@ -104,6 +137,7 @@ function ImageSlideLayer({
       <img
         src={src}
         alt=""
+        decoding="async"
         className={`relative h-full w-full ${objectFitClassName}`}
         style={
           motion
@@ -140,14 +174,18 @@ export function ImageSlideStack({
   objectFitClassName,
   showBlurFill,
   single,
+  nextImageItemId = null,
 }: {
   slide: ImageSlideInfo;
   settings: BroadcastPlaylistSlideshow;
   objectFitClassName: string;
   showBlurFill: boolean;
   single: boolean;
+  // Próximo item SE for imagem — pré-carregado enquanto este está na tela.
+  nextImageItemId?: string | null;
 }) {
   const frozen = useContext(FreezeContext);
+  usePreloadImage(nextImageItemId === slide.itemId ? null : nextImageItemId, showBlurFill);
   const effect = resolveConcreteTransition(settings.transition, slide.itemId);
   const [tracked, setTracked] = useState<ImageSlideInfo>(slide);
   const [leaving, setLeaving] = useState<{ info: ImageSlideInfo; effect: SlideshowConcreteTransition | "none" } | null>(null);

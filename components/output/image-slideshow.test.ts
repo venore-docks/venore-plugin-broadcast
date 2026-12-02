@@ -83,7 +83,7 @@ describe("ImageSlideStack", () => {
 
     render(slideB, settings());
     expect(frontImages()).toHaveLength(1);
-    expect(frontImages()[0].getAttribute("src")).toBe("/api/broadcast/stream/item-b");
+    expect(frontImages()[0].getAttribute("src")).toBe("/api/broadcast/stream/item-b?v=display");
     // Nada de animação no wrapper nem no <img>: comportamento idêntico ao de antes da v1.10.
     expect((frontImages()[0].parentElement as HTMLElement).style.animationName).toBe("");
     expect(frontImages()[0].style.animationName).toBe("");
@@ -96,8 +96,8 @@ describe("ImageSlideStack", () => {
 
     const images = frontImages();
     expect(images.map((image) => image.getAttribute("src"))).toEqual([
-      "/api/broadcast/stream/item-a", // saindo, por baixo
-      "/api/broadcast/stream/item-b", // entrando, por cima
+      "/api/broadcast/stream/item-a?v=display", // saindo, por baixo
+      "/api/broadcast/stream/item-b?v=display", // entrando, por cima
     ]);
     const incomingWrapper = images[1].parentElement as HTMLElement;
     expect(incomingWrapper.style.animationName).toBe("broadcast-slide-enter-fade");
@@ -107,7 +107,7 @@ describe("ImageSlideStack", () => {
     act(() => {
       vi.advanceTimersByTime(700 + 200);
     });
-    expect(frontImages().map((image) => image.getAttribute("src"))).toEqual(["/api/broadcast/stream/item-b"]);
+    expect(frontImages().map((image) => image.getAttribute("src"))).toEqual(["/api/broadcast/stream/item-b?v=display"]);
   });
 
   it("pushes the outgoing image out with the 'slide' transition", () => {

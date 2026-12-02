@@ -4,6 +4,20 @@ Todas as mudanças notáveis do Broadcast Studio (`@venore/plugin-broadcast`), p
 livre — este arquivo é pra alguém entender rápido "o que mudou de X pra Y" sem entrar no `git log`;
 as tags no GitHub continuam sendo a fonte exata de cada release.
 
+## v1.13.0
+
+- **Cache de imagens para a TV.** A rota de stream passa a entregar, para fotos, uma cópia reduzida para a
+  tela (até 1920px, WebP) em vez do original da câmera, e o fundo do letterbox vira uma miniatura de 96px já
+  borrada e escurecida no servidor — a TV não aplica mais `filter: blur(24px)` em tela cheia. As cópias são
+  geradas sob demanda com `sharp` (dependência opcional, o Next já instala) e guardadas em
+  `.next/cache/broadcast-images` (ou `BROADCAST_IMAGE_CACHE_DIR`); trocar a foto por outra com o mesmo nome
+  gera uma cópia nova sozinho. 6 TVs pedindo a mesma foto ao mesmo tempo geram uma conversão só. Sem `sharp`,
+  ou se a conversão falhar, a TV recebe o original como antes. O original nunca é alterado.
+- **Cabeçalhos de cache nas imagens** (`Cache-Control` de 1 dia + `ETag`, com 304): a TV não baixa de novo a
+  mesma foto a cada volta do slideshow. Vídeo não muda.
+- **Pré-carregamento da próxima foto.** Enquanto uma imagem está na tela, a próxima (na ordem desta tela) já
+  é baixada e decodificada, então a troca não espera rede nem decodificação.
+
 ## v1.12.1
 
 - **Ordem aleatória por tela agora também fora de sincronia no tempo.** Na v1.12.0 cada tela tinha a própria

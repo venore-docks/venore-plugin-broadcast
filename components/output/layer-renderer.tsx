@@ -764,6 +764,9 @@ function PlaylistLayer({
   // (ver o comentário "Fim da faixa preta" logo abaixo). `relative` no elemento da frente garante que ele pinte por cima
   // desse fundo absoluto (ambos z-index auto, ordem no DOM decide — o da frente vem depois).
   const objectFitClassName = fillMode === "cover" ? "object-cover" : "object-contain";
+  // Próximo slide na ordem DESTA tela (na ordem aleatória por tela os itens já vêm sorteados) —
+  // a pilha de imagens pré-carrega a foto dele (v1.13).
+  const nextSlide = slides.length > 1 ? slides[(effectiveIndex + 1) % slides.length] : null;
   const content =
     current.kind === "video" ? (
       <VideoSlide
@@ -789,6 +792,7 @@ function PlaylistLayer({
         objectFitClassName={objectFitClassName}
         showBlurFill={fillMode === "contain"}
         single={slides.length === 1}
+        nextImageItemId={nextSlide?.kind === "image" ? nextSlide.itemId : null}
       />
     ) : current.kind === "webpage" ? (
       <WebpageSlide

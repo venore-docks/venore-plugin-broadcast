@@ -1,8 +1,17 @@
 import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
 import { NextResponse } from "next/server";
 import { parseRangeHeader, resolveStreamableItem } from "../../../index";
 import { attachAbortCleanup, statusForStreamErrorCode, toWebReadableStream } from "../../../runtime/video-stream";
 import { beginStream } from "../../../runtime/diagnostics-bus";
+import {
+  etagMatches,
+  IMAGE_CACHE_CONTROL,
+  IMAGE_VARIANT_CONTENT_TYPE,
+  imageEtag,
+  parseImageVariant,
+  resolveCachedImageVariant,
+} from "../../../runtime/image-cache";
 import { isPluginActive } from "@venore/plugin-sdk";
 
 // Sem checagem de sessão/RBAC de propósito: quem embute esta URL é a view de saída (Fase 4),
@@ -37,6 +46,43 @@ export async function GET(request: Request, { params }: { params: Promise<{ item
   const { absolutePath, contentType, size } = resolved.data;
   const rangeHeader = request.headers.get("range");
 
+  // Imagem (v1.13): cópia reduzida do cache em disco (?v=display / ?v=blur, runtime/image-cache.ts)
+  // + cabeçalhos de cache, pra TV não baixar de novo a mesma foto a cada volta do slideshow. Sem
+  // ?v, ou se a cópia não puder ser gerada, segue com o original — só ganhando os cabeçalhos.
+  // Vídeo não passa por aqui (continua sem cache HTTP, com Range).
+  let imageHeaders: Record<string, string> = {};
+  if (contentType.startsWith("image/")) {
+    const mtimeMs = await stat(absolutePath)
+      .then((info) => info.mtimeMs)
+      .catch(() => 0);
+    const variant = parseImageVariant(new URL(request.url).searchParams.get("v"));
+    const cachedPath = variant ? await resolveCachedImageVariant({ absolutePath, contentType, size, mtimeMs, variant }) : null;
+    const etag = imageEtag(size, mtimeMs, cachedPath ? variant : null);
+    imageHeaders = { "Cache-Control": IMAGE_CACHE_CONTROL, ETag: etag };
+
+    if (etagMatches(request.headers.get("if-none-match"), etag)) {
+      stream.recordTtfb(performance.now() - streamStartedAt);
+      stream.end(false);
+      return new NextResponse(null, { status: 304, headers: imageHeaders });
+    }
+
+    if (cachedPath) {
+      const cachedSize = await stat(cachedPath)
+        .then((info) => info.size)
+        .catch(() => null);
+      if (cachedSize != null) {
+        stream.recordTtfb(performance.now() - streamStartedAt);
+        const cachedStream = createReadStream(cachedPath);
+        attachAbortCleanup(cachedStream, request.signal);
+        cachedStream.on("close", () => stream.end(request.signal.aborted));
+        return new NextResponse(toWebReadableStream(cachedStream), {
+          status: 200,
+          headers: { ...imageHeaders, "Content-Type": IMAGE_VARIANT_CONTENT_TYPE, "Content-Length": String(cachedSize) },
+        });
+      }
+    }
+  }
+
   // TTFB aproximado: tempo do início do handler até a Response ser devolvida (o Next começa a
   // puxar o ReadableStream a partir daí) — não é o TTFB de rede real até a TV, mas já isola
   // "engasgo do servidor pra montar a resposta" de "engasgo da rede/decoder", que é a pergunta que
@@ -50,7 +96,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ item
     const webStream = toWebReadableStream(nodeStream);
     return new NextResponse(webStream, {
       status: 200,
-      headers: { "Content-Type": contentType, "Content-Length": String(size), "Accept-Ranges": "bytes" },
+      headers: { ...imageHeaders, "Content-Type": contentType, "Content-Length": String(size), "Accept-Ranges": "bytes" },
     });
   }
 
@@ -67,6 +113,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ item
   return new NextResponse(webStream, {
     status: 206,
     headers: {
+      ...imageHeaders,
       "Content-Type": contentType,
       "Content-Length": String(range.end - range.start + 1),
       "Content-Range": `bytes ${range.start}-${range.end}/${size}`,
