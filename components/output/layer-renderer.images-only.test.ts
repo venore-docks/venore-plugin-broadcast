@@ -88,7 +88,7 @@ describe("PlaylistLayer with an images-only playlist", () => {
     expect(container.querySelector('img[src="/api/broadcast/stream/img-1?v=display"]')).not.toBeNull();
   });
 
-  it("advances to the next image after its duration and runs the configured transition", () => {
+  it("advances to the next image after its duration and runs the configured transition", async () => {
     renderLayer([item("img-1", "image", 5), item("img-2", "image", 5)], {
       motion: "zoom-in",
       motionStrength: "medium",
@@ -98,6 +98,13 @@ describe("PlaylistLayer with an images-only playlist", () => {
 
     act(() => {
       vi.advanceTimersByTime(5000);
+    });
+    // v1.13.1 — a próxima foto só entra depois de carregar (no JSDOM, load disparado na mão).
+    const incoming = container.querySelector('img[src="/api/broadcast/stream/img-2?v=display"]') as HTMLImageElement;
+    Object.defineProperty(incoming, "naturalWidth", { value: 1920, configurable: true });
+    Object.defineProperty(incoming, "naturalHeight", { value: 1080, configurable: true });
+    await act(async () => {
+      incoming.dispatchEvent(new dom.window.Event("load"));
     });
 
     const sources = Array.from(container.querySelectorAll("img")).map((image) => image.getAttribute("src"));

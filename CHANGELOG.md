@@ -4,6 +4,14 @@ Todas as mudanças notáveis do Broadcast Studio (`@venore/plugin-broadcast`), p
 livre — este arquivo é pra alguém entender rápido "o que mudou de X pra Y" sem entrar no `git log`;
 as tags no GitHub continuam sendo a fonte exata de cada release.
 
+## v1.13.1
+
+- **Troca de foto sem piscar.** Antes, na troca, a foto nova entrava antes de carregar e decodificar, e a tela
+  ficava preta por até ~1s (com transição "corte seco" a antiga já tinha saído). Agora a foto nova é montada
+  escondida por baixo e a antiga continua na tela até a nova estar carregada e decodificada; só então a
+  transição roda (ou o corte seco, já com a foto pintada). Se a nova não carregar em 6s (servidor ainda
+  convertendo, rede lenta) ou der erro, troca mesmo assim, para a antiga não ficar presa na tela.
+
 ## v1.13.0
 
 - **Cache de imagens para a TV.** A rota de stream passa a entregar, para fotos, uma cópia reduzida para a

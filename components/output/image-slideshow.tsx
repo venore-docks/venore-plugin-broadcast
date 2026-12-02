@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 // Importa direto de shared/, nunca do barrel (@/plugins/broadcast) — "use client", mesmo racional de
 // layer-renderer.tsx.
 import {
@@ -83,6 +83,11 @@ function usePreloadImage(itemId: string | null | undefined) {
 //
 // A imagem que SAI continua montada (mesmo key, mesmo nó DOM) por transitionMs com a animação de
 // movimento rodando — por isso slideMotionDurationMs soma a transição à duração de exibição.
+// "incoming" (v1.13.1): a foto que vai entrar, montada escondida (opacidade 0, por baixo, movimento
+// parado) só pra carregar e decodificar. Quando fica pronta (onReady) a pilha promove ela a
+// "current" — mesmo key, mesmo nó DOM, então não baixa nem decodifica de novo.
+type SlideLayerRole = "current" | "leaving" | "incoming";
+
 function ImageSlideLayer({
   info,
   role,
@@ -93,9 +98,10 @@ function ImageSlideLayer({
   showBlurFill,
   single,
   paused,
+  onReady,
 }: {
   info: ImageSlideInfo;
-  role: "current" | "leaving";
+  role: SlideLayerRole;
   effect: SlideshowConcreteTransition | "none";
   transitionMs: number;
   settings: BroadcastPlaylistSlideshow;
@@ -105,6 +111,9 @@ function ImageSlideLayer({
   // loop (senão pararia no fim e a imagem ficaria congelada por tempo indeterminado).
   single: boolean;
   paused: boolean;
+  // Chamado uma vez, quando a foto já carregou e foi decodificada (ou falhou — aí também, pra
+  // não segurar a troca pra sempre).
+  onReady?: (info: ImageSlideInfo) => void;
 }) {
   // Foto em retrato (v1.13) — pedido explícito: "existem fotos em retrato, hoje o slideshow só dá
   // zoom nelas e corta a foto (...) corte e zoom no nariz da pessoa". Retrato aparece SEMPRE
@@ -115,13 +124,45 @@ function ImageSlideLayer({
   const fitClassName = portrait ? "object-contain" : objectFitClassName;
   const blurFill = showBlurFill || portrait;
   const motion = buildSlideMotion(settings.motion, settings.motionStrength, info.itemId);
-  const playState = paused ? "paused" : "running";
+  const hidden = role === "incoming";
+  const playState = paused || hidden ? "paused" : "running";
   const src = imageStreamUrl(info.itemId, "display");
+
+  const imageRef = useRef<HTMLImageElement>(null);
+  const readyReportedRef = useRef(false);
+  const onReadyRef = useRef(onReady);
+  useEffect(() => {
+    onReadyRef.current = onReady;
+  });
+
+  const reportReady = useCallback(() => {
+    if (readyReportedRef.current) return;
+    readyReportedRef.current = true;
+    onReadyRef.current?.(info);
+  }, [info]);
+
+  const handleLoaded = useCallback(
+    (image: HTMLImageElement) => {
+      const isPortrait = rememberImageSize(info.itemId, image);
+      if (isPortrait != null) setPortrait(isPortrait);
+      // decode() garante que o bitmap está pronto pra pintar — sem isso o primeiro quadro depois da
+      // troca ainda podia sair vazio na iGPU do mini PC.
+      const decoded = image.decode ? image.decode() : Promise.resolve();
+      decoded.then(reportReady, reportReady);
+    },
+    [info.itemId, reportReady],
+  );
+
+  // Foto que já estava no cache do navegador pode terminar de carregar antes do onLoad existir.
+  useEffect(() => {
+    const image = imageRef.current;
+    if (image?.complete && image.naturalWidth > 0) handleLoaded(image);
+  }, [handleLoaded]);
 
   // Crossfade/zoom/cortina: o slide que sai só fica ABAIXO até ser coberto (sem animação própria).
   // Só o "deslizar" empurra o que sai pra fora.
   const wrapperAnimationName =
-    effect === "none"
+    effect === "none" || hidden
       ? undefined
       : role === "current"
         ? `broadcast-slide-enter-${effect}`
@@ -133,7 +174,8 @@ function ImageSlideLayer({
   // reseta animation-play-state, e misturar os dois num re-render (entrada → saída) deixava o
   // "congelar" inconsistente (o React avisa: "don't mix shorthand and non-shorthand").
   const wrapperStyle: React.CSSProperties = {
-    zIndex: role === "current" ? 2 : 1,
+    zIndex: role === "current" ? 2 : role === "leaving" ? 1 : 0,
+    ...(hidden ? { opacity: 0 } : {}),
     ...(wrapperAnimationName
       ? {
           animationName: wrapperAnimationName,
@@ -149,6 +191,7 @@ function ImageSlideLayer({
     <div
       className="absolute inset-0 overflow-hidden"
       style={wrapperStyle}
+      aria-hidden={hidden || undefined}
     >
       {blurFill && (
         // eslint-disable-next-line @next/next/no-img-element
@@ -166,13 +209,12 @@ function ImageSlideLayer({
       {/* fonte é a rota de stream do plugin (arquivo local ou Blob), não um asset estático do bundle. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
+        ref={imageRef}
         src={src}
         alt=""
         decoding="async"
-        onLoad={(event) => {
-          const isPortrait = rememberImageSize(info.itemId, event.currentTarget);
-          if (isPortrait != null && isPortrait !== portrait) setPortrait(isPortrait);
-        }}
+        onLoad={(event) => handleLoaded(event.currentTarget)}
+        onError={reportReady}
         className={`relative h-full w-full ${fitClassName}`}
         style={
           motion
@@ -195,14 +237,24 @@ function ImageSlideLayer({
   );
 }
 
-// Pilha do slideshow: a imagem atual por cima + (durante a transição) a anterior por baixo. Só
-// existe enquanto o slide atual é uma imagem — vídeo/página/notícia não passam por aqui, então a
-// árvore deles (e as invariantes de remount do <video>, ver VideoZoneLayer) ficam intactas.
-// Com transição "none" nunca há slide saindo: corte seco, igual ao comportamento antes da v1.10.
+// Teto de espera pela foto nova (v1.13.1): passou disso sem carregar (servidor convertendo, rede
+// lenta), troca mesmo assim — melhor uma foto entrando atrasada do que a antiga presa na tela.
+export const INCOMING_MAX_WAIT_MS = 6000;
+
+// Pilha do slideshow: a imagem atual por cima + (durante a transição) a anterior por baixo + (até
+// carregar) a próxima, escondida. Só existe enquanto o slide atual é uma imagem — vídeo/página/
+// notícia não passam por aqui, então a árvore deles (e as invariantes de remount do <video>, ver
+// VideoZoneLayer) ficam intactas.
+//
+// Sem piscar (v1.13.1) — pedido explícito: "essa piscada na tela eu quero evitar". Antes a foto nova
+// entrava no instante da troca e, enquanto não carregava/decodificava, a tela ficava preta (com
+// transição "none" a antiga já tinha saído; com crossfade, entrava um quadro vazio por cima). Agora
+// a nova é montada escondida ("incoming") e a antiga continua na tela até a nova estar pronta; só
+// então a transição roda. Com transição "none", vira um corte seco direto pra foto já pintada.
 //
 // "Ajustar estado durante o render" (setState condicional no corpo, padrão oficial do React pra
-// derivar estado de prop) em vez de useEffect: o render que troca a imagem já inclui a que sai, sem
-// um quadro intermediário só com a nova (que causaria um corte seco antes da animação).
+// derivar estado de prop) em vez de useEffect: o render que recebe a foto nova já a monta, sem
+// esperar um efeito.
 export function ImageSlideStack({
   slide,
   settings,
@@ -221,14 +273,43 @@ export function ImageSlideStack({
 }) {
   const frozen = useContext(FreezeContext);
   usePreloadImage(nextImageItemId === slide.itemId ? null : nextImageItemId);
-  const effect = resolveConcreteTransition(settings.transition, slide.itemId);
-  const [tracked, setTracked] = useState<ImageSlideInfo>(slide);
+  const [shown, setShown] = useState<ImageSlideInfo>(slide);
+  const [incoming, setIncoming] = useState<ImageSlideInfo | null>(null);
   const [leaving, setLeaving] = useState<{ info: ImageSlideInfo; effect: SlideshowConcreteTransition | "none" } | null>(null);
 
-  if (tracked.key !== slide.key) {
-    setLeaving(effect === "none" ? null : { info: tracked, effect });
-    setTracked(slide);
+  const targetKey = incoming?.key ?? shown.key;
+  if (slide.key !== targetKey) {
+    // Voltou pra foto que já está na tela (ex: playlist mudou no meio) — descarta a que carregava.
+    setIncoming(slide.key === shown.key ? null : slide);
   }
+
+  // Valores atuais pra quem roda fora do render (promote é chamado pela promise de decode).
+  const settingsRef = useRef(settings);
+  const shownRef = useRef(shown);
+  const incomingRef = useRef(incoming);
+  // Layout effect: atualiza logo depois do commit, antes de qualquer onLoad/decode da foto nova.
+  useLayoutEffect(() => {
+    settingsRef.current = settings;
+    shownRef.current = shown;
+    incomingRef.current = incoming;
+  });
+
+  const promote = useCallback((info: ImageSlideInfo) => {
+    if (incomingRef.current?.key !== info.key) return;
+    const previous = shownRef.current;
+    const effect = resolveConcreteTransition(settingsRef.current.transition, info.itemId);
+    incomingRef.current = null;
+    shownRef.current = info;
+    setLeaving(effect === "none" ? null : { info: previous, effect });
+    setShown(info);
+    setIncoming(null);
+  }, []);
+
+  useEffect(() => {
+    if (!incoming) return;
+    const timeoutId = setTimeout(() => promote(incoming), INCOMING_MAX_WAIT_MS);
+    return () => clearTimeout(timeoutId);
+  }, [incoming, promote]);
 
   useEffect(() => {
     if (!leaving) return;
@@ -236,9 +317,11 @@ export function ImageSlideStack({
     return () => clearTimeout(timeoutId);
   }, [leaving, settings.transitionMs]);
 
+  const shownEffect = resolveConcreteTransition(settings.transition, shown.itemId);
+
   return (
     <div className="absolute inset-0 overflow-hidden">
-      {leaving && (
+      {leaving && leaving.info.key !== shown.key && (
         <ImageSlideLayer
           key={leaving.info.key}
           info={leaving.info}
@@ -253,17 +336,32 @@ export function ImageSlideStack({
         />
       )}
       <ImageSlideLayer
-        key={slide.key}
-        info={slide}
+        key={shown.key}
+        info={shown}
         role="current"
-        effect={effect}
+        effect={shownEffect}
         transitionMs={settings.transitionMs}
         settings={settings}
         objectFitClassName={objectFitClassName}
         showBlurFill={showBlurFill}
-        single={single}
+        single={single && !incoming}
         paused={frozen}
       />
+      {incoming && (
+        <ImageSlideLayer
+          key={incoming.key}
+          info={incoming}
+          role="incoming"
+          effect="none"
+          transitionMs={settings.transitionMs}
+          settings={settings}
+          objectFitClassName={objectFitClassName}
+          showBlurFill={showBlurFill}
+          single={false}
+          paused={frozen}
+          onReady={promote}
+        />
+      )}
     </div>
   );
 }

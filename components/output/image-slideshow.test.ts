@@ -4,7 +4,7 @@ import type { Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BroadcastPlaylistSlideshow } from "../../shared/slideshow";
 import { FreezeContext } from "./now-playing-context";
-import { ImageSlideStack, type ImageSlideInfo } from "./image-slideshow";
+import { ImageSlideStack, INCOMING_MAX_WAIT_MS, type ImageSlideInfo } from "./image-slideshow";
 
 // DOM manual (JSDOM) em vez do ambiente jsdom do vitest (que não carrega teste de repo-irmão fora
 // do root do core — vitest.plugins.config.ts roda ../venore-plugin-*). O react-dom só pode ser
@@ -50,6 +50,18 @@ function render(slide: ImageSlideInfo, config: BroadcastPlaylistSlideshow, optio
 // Imagens "da frente" (a de fundo borrado está desligada nestes testes).
 const frontImages = () => Array.from(container.querySelectorAll("img"));
 
+// v1.13.1 — a foto nova só entra depois de carregar. No JSDOM nada carrega sozinho: dispara o load
+// na mão (paisagem) e deixa a promise de decode resolver dentro do act.
+async function loadImage(itemId: string) {
+  const image = frontImages().find((img) => img.getAttribute("src") === `/api/broadcast/stream/${itemId}?v=display`);
+  if (!image) throw new Error(`no <img> for ${itemId}`);
+  Object.defineProperty(image, "naturalWidth", { value: 1920, configurable: true });
+  Object.defineProperty(image, "naturalHeight", { value: 1080, configurable: true });
+  await act(async () => {
+    image.dispatchEvent(new dom.window.Event("load"));
+  });
+}
+
 beforeAll(async () => {
   dom = new JSDOM("<!doctype html><html><body></body></html>");
   globals.window = dom.window;
@@ -79,11 +91,12 @@ afterEach(() => {
 });
 
 describe("ImageSlideStack", () => {
-  it("shows only the current image and never keeps the previous one with transition 'none' (legacy hard cut)", () => {
+  it("shows only the current image and never keeps the previous one with transition 'none' (legacy hard cut)", async () => {
     render(slideA, settings());
     expect(frontImages()).toHaveLength(1);
 
     render(slideB, settings());
+    await loadImage("item-b");
     expect(frontImages()).toHaveLength(1);
     expect(frontImages()[0].getAttribute("src")).toBe("/api/broadcast/stream/item-b?v=display");
     // Nada de animação no wrapper nem no <img>: comportamento idêntico ao de antes da v1.10.
@@ -91,10 +104,11 @@ describe("ImageSlideStack", () => {
     expect(frontImages()[0].style.animationName).toBe("");
   });
 
-  it("keeps the previous image underneath during a fade and removes it after the transition", () => {
+  it("keeps the previous image underneath during a fade and removes it after the transition", async () => {
     const config = settings({ transition: "fade", transitionMs: 700 });
     render(slideA, config);
     render(slideB, config);
+    await loadImage("item-b");
 
     const images = frontImages();
     expect(images.map((image) => image.getAttribute("src"))).toEqual([
@@ -112,10 +126,11 @@ describe("ImageSlideStack", () => {
     expect(frontImages().map((image) => image.getAttribute("src"))).toEqual(["/api/broadcast/stream/item-b?v=display"]);
   });
 
-  it("pushes the outgoing image out with the 'slide' transition", () => {
+  it("pushes the outgoing image out with the 'slide' transition", async () => {
     const config = settings({ transition: "slide" });
     render(slideA, config);
     render(slideB, config);
+    await loadImage("item-b");
 
     const [outgoing, incoming] = frontImages();
     expect((outgoing.parentElement as HTMLElement).style.animationName).toBe("broadcast-slide-leave-slide");
@@ -167,5 +182,42 @@ describe("ImageSlideStack", () => {
     const sources = frontImages().map((img) => img.getAttribute("src"));
     expect(sources).toEqual(["/api/broadcast/stream/item-portrait?v=blur", "/api/broadcast/stream/item-portrait?v=display"]);
     expect(frontImages()[1].className).toContain("object-contain");
+  });
+
+  // v1.13.1 — "essa piscada na tela eu quero evitar": a antiga fica até a nova carregar.
+  it("keeps the old photo on screen while the new one loads, with the new one hidden underneath", async () => {
+    render(slideA, settings());
+    render(slideB, settings());
+
+    const [shown, incoming] = frontImages();
+    expect(shown.getAttribute("src")).toBe("/api/broadcast/stream/item-a?v=display");
+    expect(incoming.getAttribute("src")).toBe("/api/broadcast/stream/item-b?v=display");
+    const incomingWrapper = incoming.parentElement as HTMLElement;
+    expect(incomingWrapper.style.opacity).toBe("0");
+    expect(Number(incomingWrapper.style.zIndex)).toBeLessThan(Number((shown.parentElement as HTMLElement).style.zIndex));
+
+    await loadImage("item-b");
+    expect(frontImages().map((image) => image.getAttribute("src"))).toEqual(["/api/broadcast/stream/item-b?v=display"]);
+    expect((frontImages()[0].parentElement as HTMLElement).style.opacity).toBe("");
+  });
+
+  it("swaps anyway when the new photo does not load within the wait limit", () => {
+    render(slideA, settings());
+    render(slideB, settings());
+    expect(frontImages()).toHaveLength(2);
+
+    act(() => {
+      vi.advanceTimersByTime(INCOMING_MAX_WAIT_MS + 10);
+    });
+    expect(frontImages().map((image) => image.getAttribute("src"))).toEqual(["/api/broadcast/stream/item-b?v=display"]);
+  });
+
+  it("swaps when the new photo fails to load instead of holding the old one forever", async () => {
+    render(slideA, settings());
+    render(slideB, settings());
+    await act(async () => {
+      frontImages()[1].dispatchEvent(new dom.window.Event("error"));
+    });
+    expect(frontImages().map((image) => image.getAttribute("src"))).toEqual(["/api/broadcast/stream/item-b?v=display"]);
   });
 });
