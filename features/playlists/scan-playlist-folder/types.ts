@@ -6,8 +6,10 @@ import type { OperationResult } from "@venore/plugin-sdk";
 // vocabulário nos dois lados do fluxo scan -> confirmar).
 export type PlaylistFolderScanKind = "video" | "image";
 
-export type ScanPlaylistFolderCommand = { playlistId: string; kind: PlaylistFolderScanKind; actorId: string };
-export type ScanPlaylistFolderInput = { playlistId: string; kind: PlaylistFolderScanKind };
+// folder: só vale para kind="image" — subpasta dentro de BROADCAST_IMAGES_FOLDER_PATH ("" ou
+// ausente = raiz). Ignorado em kind="video".
+export type ScanPlaylistFolderCommand = { playlistId: string; kind: PlaylistFolderScanKind; folder?: string | null; actorId: string };
+export type ScanPlaylistFolderInput = { playlistId: string; kind: PlaylistFolderScanKind; folder?: string | null };
 export type ScanPlaylistFolderMissingItem = { id: string; relativePath: string };
 // Preview de leitura: toAdd é o que a pasta tem e a playlist ainda não (candidato a entrar, via
 // add-scanned-playlist-items); toRemove é o que a playlist tem mas sumiu da pasta (candidato a

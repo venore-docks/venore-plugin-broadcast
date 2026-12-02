@@ -4,6 +4,17 @@ Todas as mudanças notáveis do Broadcast Studio (`@venore/plugin-broadcast`), p
 livre — este arquivo é pra alguém entender rápido "o que mudou de X pra Y" sem entrar no `git log`;
 as tags no GitHub continuam sendo a fonte exata de cada release.
 
+## v1.11.0
+
+- **"Imagens da pasta" com escolha de subpasta.** O fluxo ganhou o campo "Pasta", com `images/` e cada
+  subpasta dela (ex.: `images/formatura`), mostrando quantas imagens cada uma tem. O scan olha só a pasta
+  escolhida, **sem descer nas subpastas**: 300 imagens em `images/formatura` não aparecem mais no scan das
+  outras playlists, que continuam usando a raiz `images/`. Cada subpasta (inclusive aninhada) é escolhida à parte.
+- Mudança de comportamento: escanear a raiz `images/` agora lista só as imagens soltas nela. Itens que já
+  estão em playlists e vieram de subpastas continuam tocando normalmente e não aparecem como "sumiu da pasta".
+- Pasta oculta (começa com ".") e symlink ficam fora da lista; subpasta com "..", ou fora de `images/`, é recusada.
+- Sem migration. O campo "Pasta" só aparece quando `images/` tem pelo menos uma subpasta.
+
 ## v1.10.0
 
 - **Playlist só de imagens agora toca (slideshow).** Antes, uma playlist sem nenhum vídeo caía na tela

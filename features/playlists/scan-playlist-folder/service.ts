@@ -1,7 +1,7 @@
 import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { BROADCAST_IMAGES_FOLDER_PATH, BROADCAST_ROOT_FOLDER } from "../../../shared/settings";
-import { resolveWithinRoot, toStoredRelativePath } from "../../../shared/sandboxed-path";
+import { normalizeImageSubfolder, resolveWithinRoot, toStoredRelativePath } from "../../../shared/sandboxed-path";
 import { isImageExtension, isVideoExtension } from "../../../shared/video-extensions";
 import { findLocalPlaylistItemsByPlaylistId, findPlaylistById } from "./store";
 import type { ScanPlaylistFolderCommand, ScanPlaylistFolderResult } from "./types";
@@ -10,7 +10,14 @@ import type { ScanPlaylistFolderCommand, ScanPlaylistFolderResult } from "./type
 // apontando pra fora seria uma forma de escapar resolveWithinRoot depois do primeiro check.
 // matchesExtension parametriza vídeo vs imagem (ver scanPlaylistFolder abaixo) — mesma varredura
 // recursiva pros dois casos, só o filtro de extensão muda.
-async function listStreamableFilesRecursively(dir: string, matchesExtension: (extension: string) => boolean): Promise<string[]> {
+// recursive=false (scan de imagem, v1.11): só os arquivos soltos na pasta escolhida — cada
+// subpasta é escolhida à parte no seletor, então 300 imagens em images/formatura não aparecem no
+// scan da raiz images/ das outras playlists.
+async function listStreamableFiles(
+  dir: string,
+  matchesExtension: (extension: string) => boolean,
+  recursive: boolean,
+): Promise<string[]> {
   const entries = await readdir(dir, { withFileTypes: true });
   const files: string[] = [];
 
@@ -19,7 +26,7 @@ async function listStreamableFilesRecursively(dir: string, matchesExtension: (ex
 
     const entryPath = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      files.push(...(await listStreamableFilesRecursively(entryPath, matchesExtension)));
+      if (recursive) files.push(...(await listStreamableFiles(entryPath, matchesExtension, recursive)));
       continue;
     }
 
@@ -50,7 +57,20 @@ export async function scanPlaylistFolder(command: ScanPlaylistFolderCommand): Pr
     };
   }
 
-  const folderPath = command.kind === "video" ? playlist.folderPath : BROADCAST_IMAGES_FOLDER_PATH;
+  // kind="image": a subpasta escolhida no seletor (v1.11) entra aqui; "" = raiz images/.
+  let folderPath: string | null;
+  if (command.kind === "video") {
+    folderPath = playlist.folderPath;
+  } else {
+    const subfolder = normalizeImageSubfolder(command.folder);
+    if (subfolder === null) {
+      return {
+        success: false,
+        error: { code: "broadcast.scan-playlist-folder.path_escape", message: "Subpasta de imagens inválida." },
+      };
+    }
+    folderPath = subfolder ? `${BROADCAST_IMAGES_FOLDER_PATH}/${subfolder}` : BROADCAST_IMAGES_FOLDER_PATH;
+  }
   if (!folderPath) {
     return {
       success: false,
@@ -76,7 +96,7 @@ export async function scanPlaylistFolder(command: ScanPlaylistFolderCommand): Pr
 
   let discoveredFiles: string[];
   try {
-    discoveredFiles = await listStreamableFilesRecursively(targetDir, matchesExtension);
+    discoveredFiles = await listStreamableFiles(targetDir, matchesExtension, command.kind === "video");
   } catch {
     return {
       success: false,
@@ -92,9 +112,15 @@ export async function scanPlaylistFolder(command: ScanPlaylistFolderCommand): Pr
   // Só os itens locais DESTA pasta (vídeo ou imagem, conforme kind) entram no diff — sem isso,
   // escanear imagem marcaria todo vídeo já cadastrado como "sumiu da pasta" (relativePath começa
   // com "videos/", nunca aparece no discoveredRelativePaths de imagem), e vice-versa.
+  // Imagem não é recursiva, então só conta o item que está direto na pasta escaneada — sem isso, um
+  // item de images/formatura/x.png apareceria como "sumiu" ao escanear a raiz images/.
   const folderPrefix = `${folderPath}/`;
+  const isInScannedFolder =
+    command.kind === "video"
+      ? (relativePath: string) => relativePath.startsWith(folderPrefix)
+      : (relativePath: string) => relativePath.startsWith(folderPrefix) && !relativePath.slice(folderPrefix.length).includes("/");
   const existingItems = (await findLocalPlaylistItemsByPlaylistId(command.playlistId)).filter((item) =>
-    (item.relativePath as string).startsWith(folderPrefix),
+    isInScannedFolder(item.relativePath as string),
   );
   const existingRelativePaths = new Set(existingItems.map((item) => item.relativePath));
 

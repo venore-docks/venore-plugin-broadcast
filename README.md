@@ -10,7 +10,7 @@ Histórico de mudanças em [CHANGELOG.md](CHANGELOG.md).
 | Conceito | Papel |
 | --- | --- |
 | **Tela (output)** | Uma URL (`/ext/broadcast/out/:token`) que abre na TV. Acesso por `token`; PIN opcional. |
-| **Playlist** | Sequência de vídeos / imagens / páginas web / notícias / eventos de agenda / quadro de métricas. Playlist só de imagens toca como slideshow (movimento e transição configuráveis por playlist). |
+| **Playlist** | Sequência de vídeos / imagens / páginas web / notícias / eventos de agenda / quadro de métricas. Playlist só de imagens toca como slideshow (movimento e transição configuráveis por playlist). "Imagens da pasta" escaneia uma subpasta de `images/` por vez. |
 | **Cena / Camada** | Toda tela nasce com a cena fixa de 3 camadas (vídeo / agenda / aviso). Não se edita camada à mão. |
 | **Agenda** | Várias agendas nomeadas, evento com recorrência semanal, importação por CSV. Pode ser ligada a um setor do plugin Calendários (dependência opcional). |
 | **Aviso rápido** | Faixa que sobrepõe o conteúdo e expira sozinha; manual ou agendado/recorrente, com preview antes de publicar. |

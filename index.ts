@@ -35,6 +35,13 @@ export { scanPlaylistFolderHandler as scanPlaylistFolder } from "./features/play
 // Saúde da pasta compartilhada de vídeos — selo na aba Playlists.
 export { inspectVideosFolderHandler as inspectVideosFolder } from "./features/playlists/inspect-videos-folder/handler";
 export type { InspectVideosFolderResult, VideosFolderHealth } from "./features/playlists/inspect-videos-folder/types";
+// Subpastas de images/ — seletor "Pasta" do fluxo "Imagens da pasta" (v1.11).
+export { listImageFoldersHandler as listImageFolders } from "./features/playlists/list-image-folders/handler";
+export type {
+  ImageFolderEntry,
+  ImageFoldersListing,
+  ListImageFoldersResult,
+} from "./features/playlists/list-image-folders/types";
 // Sem authorizeActor (ver o próprio handler) — só a rota de stream (app/api/broadcast/stream)
 // chama isto, nunca uma action de UI autenticada por sessão de admin.
 export {

@@ -158,4 +158,58 @@ describe("scanPlaylistFolder", () => {
 
     expect(result).toEqual({ success: true, data: { toAdd: [], toRemove: [] } });
   });
+
+  // v1.11 — subpasta escolhida no seletor: o scan de imagem passa a olhar só a pasta escolhida
+  // (sem descer nas subpastas), pra 300 imagens de images/formatura não aparecerem na raiz.
+  it("kind image at the root lists only loose files, not subfolders, and ignores subfolder items in toRemove", async () => {
+    findPlaylistById.mockResolvedValue({ id: "p1", name: "Clips", folderPath: "videos" });
+    findLocalPlaylistItemsByPlaylistId.mockResolvedValue([
+      { id: "root-item", relativePath: "images/gone.png" },
+      { id: "sub-item", relativePath: "images/formatura/1.jpg" },
+    ]);
+
+    const imagesDir = path.join(ROOT, "images");
+    readdir.mockImplementation(async (dir: string) => {
+      if (dir === imagesDir) return [fileEntry("banner.png"), dirEntry("formatura")];
+      throw new Error(`unexpected readdir(${dir})`);
+    });
+
+    const { scanPlaylistFolder } = await import("./service");
+    const result = await scanPlaylistFolder({ playlistId: "p1", kind: "image", actorId: "actor-1" });
+
+    expect(result).toEqual({
+      success: true,
+      data: { toAdd: ["images/banner.png"], toRemove: [{ id: "root-item", relativePath: "images/gone.png" }] },
+    });
+  });
+
+  it("kind image with a subfolder scans only that subfolder", async () => {
+    findPlaylistById.mockResolvedValue({ id: "p1", name: "Formatura", folderPath: "videos" });
+    findLocalPlaylistItemsByPlaylistId.mockResolvedValue([
+      { id: "kept", relativePath: "images/formatura/1.jpg" },
+      { id: "other-folder", relativePath: "images/avisos/a.png" },
+    ]);
+
+    const formaturaDir = path.join(ROOT, "images", "formatura");
+    readdir.mockImplementation(async (dir: string) => {
+      if (dir === formaturaDir) return [fileEntry("1.jpg"), fileEntry("2.jpg"), dirEntry("turma-a")];
+      throw new Error(`unexpected readdir(${dir})`);
+    });
+
+    const { scanPlaylistFolder } = await import("./service");
+    const result = await scanPlaylistFolder({ playlistId: "p1", kind: "image", folder: "formatura/", actorId: "actor-1" });
+
+    expect(result).toEqual({ success: true, data: { toAdd: ["images/formatura/2.jpg"], toRemove: [] } });
+  });
+
+  it("rejects a subfolder that tries to leave the images folder", async () => {
+    findPlaylistById.mockResolvedValue({ id: "p1", name: "Clips", folderPath: "videos" });
+
+    const { scanPlaylistFolder } = await import("./service");
+    const result = await scanPlaylistFolder({ playlistId: "p1", kind: "image", folder: "../videos", actorId: "actor-1" });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error.code).toBe("broadcast.scan-playlist-folder.path_escape");
+    expect(readdir).not.toHaveBeenCalled();
+  });
 });

@@ -69,6 +69,7 @@ import {
   duplicatePlaylistAction,
   getPlaybackStatsAction,
   getVideosFolderHealthAction,
+  listImageFoldersAction,
   listMetricsBoardOptionsAction,
   deletePlaylistAction,
   deletePlaylistItemAction,
@@ -814,6 +815,14 @@ export function SortablePlaylistItems({
   );
 }
 
+// Valor do <SelectItem> da raiz images/ — o Select não aceita value "" (Radix reserva o vazio
+// para "sem seleção"). Vira folder="" no form.
+const IMAGE_ROOT_FOLDER_VALUE = ".";
+
+function formatImageCount(count: number): string {
+  return `${count} ${count === 1 ? "imagem" : "imagens"}`;
+}
+
 // Escanear a pasta agora só mostra uma prévia (nada é gravado) — o operador escolhe quais itens
 // novos entram (checkbox, tudo pré-marcado) e confirma; itens que sumiram da pasta aparecem à
 // parte, com o botão de apagar já existente, nunca removidos sozinhos. Pedido explícito: "quero
@@ -837,6 +846,28 @@ function ScanPlaylistFlow({
   const [scanState, scanAction, scanPending] = useActionState(scanPlaylistFolderAction, initialScanState);
   const [preview, setPreview] = useState<ScanPlaylistFolderState | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+
+  // v1.11 — subpasta de images/ a escanear. Pedido explícito: selecionar uma pasta dentro da pasta
+  // de imagens, pra 300 imagens de um slideshow não aparecerem no scan das outras playlists. O scan
+  // de imagem não desce em subpasta: cada uma é escolhida aqui. Só para kind="image".
+  const [imageFolders, setImageFolders] = useState<Awaited<ReturnType<typeof listImageFoldersAction>>>(null);
+  const [imageFolder, setImageFolder] = useState<string>(IMAGE_ROOT_FOLDER_VALUE);
+  useEffect(() => {
+    if (kind !== "image") return;
+    let cancelled = false;
+    listImageFoldersAction().then((value) => {
+      if (!cancelled) setImageFolders(value);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [kind]);
+
+  function changeImageFolder(value: string) {
+    setImageFolder(value);
+    // A prévia é da pasta anterior — confirmar itens dela depois de trocar a pasta confunde.
+    setPreview(null);
+  }
 
   useActionToast({
     pending: scanPending,
@@ -877,9 +908,33 @@ function ScanPlaylistFlow({
         Escaneia a pasta {kind === "video" ? "de vídeos" : "de imagens"} do servidor e mostra o que encontrou — você escolhe o que
         entra na playlist.
       </p>
+      {kind === "image" && imageFolders && imageFolders.folders.length > 0 && (
+        <div className="space-y-1">
+          <label className="text-xs font-medium text-muted-foreground">Pasta</label>
+          <Select value={imageFolder} onValueChange={changeImageFolder}>
+            <SelectTrigger className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={IMAGE_ROOT_FOLDER_VALUE}>
+                images/ (só as soltas) · {formatImageCount(imageFolders.rootImageCount)}
+              </SelectItem>
+              {imageFolders.folders.map((folder) => (
+                <SelectItem key={folder.path} value={folder.path}>
+                  images/{folder.path} · {formatImageCount(folder.imageCount)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="text-xs text-muted-foreground">Cada pasta é escaneada sozinha, sem as subpastas.</p>
+        </div>
+      )}
       <form action={scanAction}>
         <input type="hidden" name="playlistId" value={playlistId} />
         <input type="hidden" name="kind" value={kind} />
+        {kind === "image" && (
+          <input type="hidden" name="folder" value={imageFolder === IMAGE_ROOT_FOLDER_VALUE ? "" : imageFolder} />
+        )}
         <Button type="submit" variant="outline" size="sm" disabled={scanPending} className="w-full sm:w-auto">
           <RefreshCw className="size-4" />
           Escanear pasta

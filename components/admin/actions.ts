@@ -39,6 +39,7 @@ import {
   importAgendaCsv,
   inspectVideosFolder,
   listConnectedOutputIps,
+  listImageFolders,
   listOutputPinBlocks,
   listOutputTelemetry,
   listPlaybackStats,
@@ -83,7 +84,7 @@ import { isValidTimeZone, normalizeTimeZone, parseWallTimeInZone } from "../../s
 import { parseTimeToMinutes } from "../../shared/playlist-schedule";
 import type { BroadcastContentChangeRecord, BroadcastOutputRecord } from "../../contracts/types";
 import type { LocalItemIntegrityIssue, OfflineOutputInfo, SyncCursorSnapshot } from "../../index";
-import type { OutputBeaconSummary, PlaybackStat, VideosFolderHealth } from "../../index";
+import type { ImageFoldersListing, OutputBeaconSummary, PlaybackStat, VideosFolderHealth } from "../../index";
 
 // pending: true só nas 9 actions de conteúdo de playlist gateadas (features/content-changes) —
 // marca que a mudança NÃO foi aplicada, só enfileirada aguardando aprovação de um broadcast.manage.
@@ -256,6 +257,8 @@ export async function scanPlaylistFolderAction(
   const result = await scanPlaylistFolder({
     playlistId: requireString(formData, "playlistId"),
     kind: requireFolderScanKind(formData),
+    // Subpasta de images/ escolhida no seletor (v1.11); ausente/"" = raiz. O service valida.
+    folder: String(formData.get("folder") ?? ""),
   });
   if (!result.success) return { error: result.error.message, toAdd: [], toRemove: [] };
 
@@ -1348,6 +1351,14 @@ export async function getVideosFolderHealthAction(): Promise<VideosFolderHealth 
   if (!(await isPluginActive("broadcast"))) return null;
 
   const result = await inspectVideosFolder();
+  return result.success ? result.data : null;
+}
+
+// Subpastas de images/ pro seletor do "Imagens da pasta" — chamado ao abrir o fluxo. null em erro.
+export async function listImageFoldersAction(): Promise<ImageFoldersListing | null> {
+  if (!(await isPluginActive("broadcast"))) return null;
+
+  const result = await listImageFolders();
   return result.success ? result.data : null;
 }
 

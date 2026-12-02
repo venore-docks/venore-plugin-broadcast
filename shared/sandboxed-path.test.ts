@@ -1,6 +1,6 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { resolveWithinRoot, toStoredRelativePath } from "./sandboxed-path";
+import { normalizeImageSubfolder, resolveWithinRoot, toStoredRelativePath } from "./sandboxed-path";
 
 describe("resolveWithinRoot", () => {
   const root = path.join("C:", "media", "broadcast");
@@ -36,5 +36,27 @@ describe("toStoredRelativePath", () => {
     const root = path.join("C:", "media", "broadcast");
     const absolute = path.join(root, "clips", "intro.mp4");
     expect(toStoredRelativePath(root, absolute)).toBe("clips/intro.mp4");
+  });
+});
+
+describe("normalizeImageSubfolder", () => {
+  it("treats empty, dot and slashes as the images root", () => {
+    expect(normalizeImageSubfolder("")).toBe("");
+    expect(normalizeImageSubfolder(null)).toBe("");
+    expect(normalizeImageSubfolder(".")).toBe("");
+    expect(normalizeImageSubfolder("/")).toBe("");
+  });
+
+  it("normalizes separators and trailing slashes", () => {
+    expect(normalizeImageSubfolder("formatura/")).toBe("formatura");
+    expect(normalizeImageSubfolder("formatura\\turma-a")).toBe("formatura/turma-a");
+    expect(normalizeImageSubfolder(" /avisos ")).toBe("avisos");
+  });
+
+  it("rejects traversal, hidden and empty segments", () => {
+    expect(normalizeImageSubfolder("../videos")).toBeNull();
+    expect(normalizeImageSubfolder("formatura/../../x")).toBeNull();
+    expect(normalizeImageSubfolder(".thumbs")).toBeNull();
+    expect(normalizeImageSubfolder("a//b")).toBeNull();
   });
 });

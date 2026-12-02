@@ -26,3 +26,16 @@ export function toStoredRelativePath(root: string, absolutePath: string): string
 export function normalizePlaylistFolderPath(folderPath: string): string {
   return folderPath.replace(/\/+$/, "");
 }
+
+// Subpasta escolhida no "Imagens da pasta" (relativa a BROADCAST_IMAGES_FOLDER_PATH). Devolve ""
+// para a raiz (vazio, "." ou só barras), a subpasta normalizada com "/" ("formatura/turma-a") ou
+// null quando o valor tem segmento "." / ".." / oculto — vem do client, nunca é confiado. Pedido
+// explícito: "selecionar uma pasta (dentro da pasta de imagens) para verificar", pra 300 imagens de
+// um slideshow não aparecerem no scan das outras playlists.
+export function normalizeImageSubfolder(folder: string | null | undefined): string | null {
+  const trimmed = (folder ?? "").trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  if (trimmed === "" || trimmed === ".") return "";
+  const segments = trimmed.split("/");
+  if (segments.some((segment) => segment === "" || segment.startsWith("."))) return null;
+  return segments.join("/");
+}
