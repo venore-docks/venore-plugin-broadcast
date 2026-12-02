@@ -66,18 +66,49 @@ function reconcileOrder(order: string[], currentIds: string[], random: () => num
   return added.length > 0 ? [...kept, ...shuffleIds(added, random)] : kept;
 }
 
+// Fora de sincronia de verdade (v1.12.1) — pedido explícito: "Quero sem sincronia". Ter ordens
+// diferentes não basta: as 6 TVs pedem o estado juntas (depois de um restart, por exemplo) e, com o
+// mesmo tempo por imagem, trocariam de foto no mesmo instante. Duas defesas:
+// 1. fase inicial sorteada: o primeiro item de cada tela já começa "andado" um pedaço aleatório;
+// 2. variação por tela: o tempo de cada imagem muda ±SHUFFLE_DURATION_JITTER (estável por
+//    tela+item), então mesmo duas telas que comecem perto uma da outra se afastam com o tempo.
+export const SHUFFLE_DURATION_JITTER = 0.1;
+
+function stableHash(text: string): number {
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+
+// Fator entre 1-JITTER e 1+JITTER, sempre o mesmo para a mesma tela + item.
+export function perOutputDurationFactor(token: string, itemId: string): number {
+  const unit = (stableHash(`${token}|${itemId}`) % 10_001) / 10_000; // 0..1
+  return 1 - SHUFFLE_DURATION_JITTER + unit * 2 * SHUFFLE_DURATION_JITTER;
+}
+
 export type ShuffleCursorView = { order: string[]; itemIndex: number; itemId: string; startedAtMs: number };
 
 // Devolve a ordem sorteada desta tela e onde ela está. Cria na primeira chamada (item 0, agora).
 // Se o item atual saiu da playlist, segue da mesma posição (clampada) com relógio novo — mesmo
 // racional de resolveSyncCursor.
-export function resolveShuffleCursor(key: string, itemIds: string[], random: () => number = Math.random): ShuffleCursorView {
+// initialPhaseMs: só na criação — quanto do primeiro item já conta como "passado" (fase sorteada,
+// ver SHUFFLE_DURATION_JITTER acima). Recebe o id do primeiro item sorteado.
+export function resolveShuffleCursor(
+  key: string,
+  itemIds: string[],
+  random: () => number = Math.random,
+  initialPhaseMs: (firstItemId: string) => number = () => 0,
+): ShuffleCursorView {
   const map = getMap();
   const existing = map.get(key);
 
   if (!existing) {
     const order = shuffleIds(itemIds, random);
-    const created: ShuffleCursorEntry = { order, itemIndex: 0, itemId: order[0], startedAtMs: Date.now() };
+    const phaseMs = Math.max(0, initialPhaseMs(order[0]));
+    const created: ShuffleCursorEntry = { order, itemIndex: 0, itemId: order[0], startedAtMs: Date.now() - phaseMs };
     map.set(key, created);
     return created;
   }

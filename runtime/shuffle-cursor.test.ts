@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   advanceShuffleCursor,
+  perOutputDurationFactor,
+  SHUFFLE_DURATION_JITTER,
   resetShuffleCursorsForTest,
   resolveShuffleCursor,
   shuffleCursorKey,
@@ -92,5 +94,24 @@ describe("shuffle-cursor", () => {
     const after = resolveShuffleCursor(key, ids.filter((id) => id !== view.itemId));
     expect(after.itemIndex).toBe(0);
     expect(after.itemId).not.toBe(view.itemId);
+  });
+
+  // v1.12.1 — "Quero sem sincronia": fase inicial sorteada + tempo variando por tela.
+  it("starts a new screen part-way through its first item when given an initial phase", () => {
+    const view = resolveShuffleCursor(shuffleCursorKey("p1", "tv-a"), ids, seeded(8), () => 4000);
+    expect(Date.now() - view.startedAtMs).toBe(4000);
+    // A fase só vale na criação — pedir de novo não mexe no relógio.
+    const again = resolveShuffleCursor(shuffleCursorKey("p1", "tv-a"), ids, seeded(8), () => 9000);
+    expect(again.startedAtMs).toBe(view.startedAtMs);
+  });
+
+  it("varies the duration per screen within the jitter range, stable for the same screen and item", () => {
+    const factors = Array.from({ length: 6 }, (_, i) => perOutputDurationFactor(`tv-${i}`, "img-1"));
+    for (const factor of factors) {
+      expect(factor).toBeGreaterThanOrEqual(1 - SHUFFLE_DURATION_JITTER);
+      expect(factor).toBeLessThanOrEqual(1 + SHUFFLE_DURATION_JITTER);
+    }
+    expect(new Set(factors.map((f) => f.toFixed(4))).size).toBeGreaterThan(1);
+    expect(perOutputDurationFactor("tv-0", "img-1")).toBe(factors[0]);
   });
 });

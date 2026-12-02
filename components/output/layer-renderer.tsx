@@ -210,7 +210,7 @@ const NEWS_ARTICLE_ROTATION_MS = 6000;
 // contando desde o ciclo anterior) disparar de novo logo em seguida e "engolir" um item.
 // Exportado pra output-canvas.tsx reaproveitar no scheduler de pausa entre agendas
 // (useAgendaRotationSchedule) — mesmo mecanismo, evita reimplementar o reagendamento recursivo.
-export function useTimedAdvance(durationMs: number, onDone: () => void, active = true, resetKey: number = 0) {
+export function useTimedAdvance(durationMs: number, onDone: () => void, active = true, resetKey: number | string = 0) {
   const onDoneRef = useRef(onDone);
 
   // Ref só é escrita dentro de efeito (nunca durante o render — react-hooks/refs), roda depois de
@@ -681,7 +681,19 @@ function PlaylistLayer({
     if (sync) reportSyncEnd(items[effectiveIndex]?.id ?? sync.itemId);
     else advance();
   };
-  useTimedAdvance(timedDurationMs, onItemEnd, timedActive && !frozen, manualTick);
+  // Ordem aleatória por tela (v1.12.1): cada item conta o tempo que FALTA no relógio do servidor
+  // (duração - elapsedMs), reiniciando a cada item — é assim que a fase sorteada do primeiro item e a
+  // variação de tempo por tela (runtime/shuffle-cursor.ts) chegam de fato na troca de foto. Sem isso
+  // o timer seguiria o ritmo de quando a TV montou, e as telas trocariam juntas. Sincronizado e
+  // local continuam como sempre.
+  const perOutputSync = sync?.perOutput === true;
+  const perOutputRemainingMs = perOutputSync && sync ? Math.max(1000, timedDurationMs - sync.elapsedMs) : timedDurationMs;
+  useTimedAdvance(
+    perOutputSync ? perOutputRemainingMs : timedDurationMs,
+    onItemEnd,
+    timedActive && !frozen,
+    perOutputSync ? `${manualTick}|${current?.key ?? ""}` : manualTick,
+  );
   const advanceUnlessFrozen = onItemEnd;
 
   // Seek do vídeo pra bater o relógio do grupo (abordagem A): ao receber um sync novo (itemId /

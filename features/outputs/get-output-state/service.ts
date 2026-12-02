@@ -17,7 +17,7 @@ import {
   type BroadcastAgendaViewSize,
 } from "../../../shared/settings";
 import { forgetSyncCursor, resolveSyncCursor } from "../../../runtime/sync-cursor";
-import { resolveShuffleCursor, shuffleCursorKey } from "../../../runtime/shuffle-cursor";
+import { perOutputDurationFactor, resolveShuffleCursor, shuffleCursorKey } from "../../../runtime/shuffle-cursor";
 import { isWithinActiveHours, resolveScheduledPlaylistId } from "../../../shared/playlist-schedule";
 import { normalizeSlideshow, type BroadcastPlaylistSlideshow } from "../../../shared/slideshow";
 import { normalizeTimeZone } from "../../../shared/timezone";
@@ -377,11 +377,23 @@ export async function getOutputState(query: GetOutputStateQuery): Promise<GetOut
     // ordem sorteada + o próprio cursor (runtime/shuffle-cursor.ts). Os itens vão pra TV já na
     // ordem sorteada DESTA tela — a view só indexa o array, não reordena.
     forgetSyncCursor(primaryPlaylistId);
+    // Sem sincronia entre telas (v1.12.1): o tempo de cada item com tempo (imagem, página…) varia
+    // ±10% por tela e o primeiro item começa numa fase sorteada — ver runtime/shuffle-cursor.ts.
+    // Vídeo segue a duração natural do arquivo (durationSeconds null), não muda.
+    const itemById = new Map(
+      syncItems.map((item) => [
+        item.id,
+        item.durationSeconds != null
+          ? { ...item, durationSeconds: Math.round(item.durationSeconds * perOutputDurationFactor(query.token, item.id) * 10) / 10 }
+          : item,
+      ]),
+    );
     const shuffled = resolveShuffleCursor(
       shuffleCursorKey(primaryPlaylistId, query.token),
       syncItems.map((item) => item.id),
+      Math.random,
+      (firstItemId) => Math.random() * 0.9 * (itemById.get(firstItemId)?.durationSeconds ?? 0) * 1000,
     );
-    const itemById = new Map(syncItems.map((item) => [item.id, item]));
     playlistItemsByPlaylistId[primaryPlaylistId] = shuffled.order.flatMap((id) => {
       const item = itemById.get(id);
       return item ? [item] : [];

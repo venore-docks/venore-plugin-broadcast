@@ -4,6 +4,14 @@ Todas as mudanças notáveis do Broadcast Studio (`@venore/plugin-broadcast`), p
 livre — este arquivo é pra alguém entender rápido "o que mudou de X pra Y" sem entrar no `git log`;
 as tags no GitHub continuam sendo a fonte exata de cada release.
 
+## v1.12.1
+
+- **Ordem aleatória por tela agora também fora de sincronia no tempo.** Na v1.12.0 cada tela tinha a própria
+  ordem, mas as telas que pediam o estado juntas (ex.: depois de reiniciar o servidor) trocavam de foto no
+  mesmo instante. Agora cada tela começa numa fase sorteada do primeiro item, e o tempo de cada imagem varia
+  ±10% por tela (estável para a mesma tela e foto), então as trocas não se alinham com o tempo. A TV conta o
+  tempo que falta pelo relógio do servidor, item a item. Vídeo e playlists sincronizadas não mudam.
+
 ## v1.12.0
 
 - **Tempo de cada imagem na configuração do slideshow.** Novo campo "Tempo de cada imagem (segundos)" no
