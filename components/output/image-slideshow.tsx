@@ -29,27 +29,50 @@ export function imageStreamUrl(itemId: string, variant: "display" | "blur"): str
   return `/api/broadcast/stream/${itemId}?v=${variant}`;
 }
 
+// Tamanho natural das fotos já carregadas nesta TV (itemId → largura/altura). Serve pra saber, ANTES
+// de mostrar, se a foto é retrato (v1.13): o pré-carregamento da próxima foto preenche isto, então
+// na troca ela já entra com o enquadramento certo.
+const knownImageSizes = new Map<string, { width: number; height: number }>();
+
+function rememberImageSize(itemId: string, image: HTMLImageElement): boolean | null {
+  if (!image.naturalWidth || !image.naturalHeight) return null;
+  knownImageSizes.set(itemId, { width: image.naturalWidth, height: image.naturalHeight });
+  return image.naturalHeight > image.naturalWidth;
+}
+
+function isKnownPortrait(itemId: string): boolean {
+  const size = knownImageSizes.get(itemId);
+  return size ? size.height > size.width : false;
+}
+
 // Pré-carrega e decodifica a PRÓXIMA foto enquanto a atual está na tela (v1.13) — antes ela só
 // começava a baixar no instante da troca, e algumas "demoravam pra carregar". img.decode() deixa o
 // bitmap pronto, então a troca não decodifica nada na hora (era o pico que travava o mini PC).
-function usePreloadImage(itemId: string | null | undefined, withBlur: boolean) {
+// O fundo borrado ("blur") vai sempre junto: é minúsculo e a foto em retrato usa ele mesmo com a
+// tela no modo "preencher".
+function usePreloadImage(itemId: string | null | undefined) {
   useEffect(() => {
     if (!itemId || typeof Image === "undefined") return;
     const images: HTMLImageElement[] = [];
-    for (const variant of withBlur ? (["display", "blur"] as const) : (["display"] as const)) {
+    for (const variant of ["display", "blur"] as const) {
       const image = new Image();
       image.decoding = "async";
       image.src = imageStreamUrl(itemId, variant);
-      image.decode?.().catch(() => {
-        // falha de rede/decode no pré-carregamento não importa: o <img> de verdade tenta de novo
-      });
+      const decoded = image.decode ? image.decode() : Promise.resolve();
+      decoded
+        .then(() => {
+          if (variant === "display") rememberImageSize(itemId, image);
+        })
+        .catch(() => {
+          // falha de rede/decode no pré-carregamento não importa: o <img> de verdade tenta de novo
+        });
       images.push(image);
     }
     return () => {
       // Solta a referência; o arquivo continua no cache HTTP do navegador.
       for (const image of images) image.src = "";
     };
-  }, [itemId, withBlur]);
+  }, [itemId]);
 }
 
 // Uma imagem do slideshow: wrapper (animação de ENTRADA/SAÍDA da transição) > [fundo borrado] +
@@ -83,6 +106,14 @@ function ImageSlideLayer({
   single: boolean;
   paused: boolean;
 }) {
+  // Foto em retrato (v1.13) — pedido explícito: "existem fotos em retrato, hoje o slideshow só dá
+  // zoom nelas e corta a foto (...) corte e zoom no nariz da pessoa". Retrato aparece SEMPRE
+  // inteira (object-contain) com o fundo borrado nas laterais, mesmo com a tela em "preencher"
+  // (object-cover). Paisagem segue o modo da tela. O tamanho vem do pré-carregamento; a primeira
+  // foto (não pré-carregada) descobre no onLoad.
+  const [portrait, setPortrait] = useState(() => isKnownPortrait(info.itemId));
+  const fitClassName = portrait ? "object-contain" : objectFitClassName;
+  const blurFill = showBlurFill || portrait;
   const motion = buildSlideMotion(settings.motion, settings.motionStrength, info.itemId);
   const playState = paused ? "paused" : "running";
   const src = imageStreamUrl(info.itemId, "display");
@@ -119,7 +150,7 @@ function ImageSlideLayer({
       className="absolute inset-0 overflow-hidden"
       style={wrapperStyle}
     >
-      {showBlurFill && (
+      {blurFill && (
         // eslint-disable-next-line @next/next/no-img-element
         // Miniatura já borrada/escurecida no servidor (v1.13): antes era a foto inteira com
         // filter: blur(24px) em tela cheia — o filtro mais caro que dá pra pedir a uma iGPU.
@@ -138,7 +169,11 @@ function ImageSlideLayer({
         src={src}
         alt=""
         decoding="async"
-        className={`relative h-full w-full ${objectFitClassName}`}
+        onLoad={(event) => {
+          const isPortrait = rememberImageSize(info.itemId, event.currentTarget);
+          if (isPortrait != null && isPortrait !== portrait) setPortrait(isPortrait);
+        }}
+        className={`relative h-full w-full ${fitClassName}`}
         style={
           motion
             ? ({
@@ -185,7 +220,7 @@ export function ImageSlideStack({
   nextImageItemId?: string | null;
 }) {
   const frozen = useContext(FreezeContext);
-  usePreloadImage(nextImageItemId === slide.itemId ? null : nextImageItemId, showBlurFill);
+  usePreloadImage(nextImageItemId === slide.itemId ? null : nextImageItemId);
   const effect = resolveConcreteTransition(settings.transition, slide.itemId);
   const [tracked, setTracked] = useState<ImageSlideInfo>(slide);
   const [leaving, setLeaving] = useState<{ info: ImageSlideInfo; effect: SlideshowConcreteTransition | "none" } | null>(null);

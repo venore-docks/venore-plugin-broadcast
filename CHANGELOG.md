@@ -17,6 +17,13 @@ as tags no GitHub continuam sendo a fonte exata de cada release.
   mesma foto a cada volta do slideshow. Vídeo não muda.
 - **Pré-carregamento da próxima foto.** Enquanto uma imagem está na tela, a próxima (na ordem desta tela) já
   é baixada e decodificada, então a troca não espera rede nem decodificação.
+- **Pré-aquecimento e limite de conversões.** Quando uma TV pede a playlist, o servidor começa a converter em
+  segundo plano, uma foto por vez, todas as imagens locais dela (a pasta real tinha 775 fotos, PNGs de
+  6000x4000 com ~36MB — cerca de 0,7s cada para converter). No máximo 2 conversões rodam ao mesmo tempo, para
+  6 TVs pedindo fotos diferentes não derrubarem o servidor.
+- **Fotos em retrato aparecem inteiras.** Antes, com a tela em "preencher", a foto em retrato era cortada e o
+  movimento dava zoom no meio dela (às vezes no rosto). Agora a foto em retrato aparece sempre inteira, com o
+  fundo borrado nas laterais. Paisagem segue o modo da tela. O formato é descoberto no pré-carregamento.
 
 ## v1.12.1
 

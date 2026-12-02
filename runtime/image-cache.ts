@@ -72,6 +72,27 @@ export function setSharpForTest(factory: SharpFactory | null): void {
 // 6 TVs pedindo a mesma foto ao mesmo tempo geram UMA conversão: as outras esperam a mesma promise.
 const inFlight = new Map<string, Promise<string | null>>();
 
+// No máximo MAX_CONCURRENT_CONVERSIONS conversões ao mesmo tempo (v1.13): a pasta real tem PNGs de
+// 6000x4000 com ~36MB — cada um descompacta ~96MB de pixels no sharp. 6 TVs pedindo 6 fotos
+// diferentes ao mesmo tempo (ou o pré-aquecimento rodando junto) não podem disparar 6 conversões
+// em paralelo no servidor.
+const MAX_CONCURRENT_CONVERSIONS = 2;
+let activeConversions = 0;
+const conversionWaiters: Array<() => void> = [];
+
+async function withConversionSlot<T>(task: () => Promise<T>): Promise<T> {
+  if (activeConversions >= MAX_CONCURRENT_CONVERSIONS) {
+    await new Promise<void>((resolve) => conversionWaiters.push(resolve));
+  }
+  activeConversions += 1;
+  try {
+    return await task();
+  } finally {
+    activeConversions -= 1;
+    conversionWaiters.shift()?.();
+  }
+}
+
 async function fileExists(filePath: string): Promise<boolean> {
   try {
     return (await stat(filePath)).isFile();
@@ -132,7 +153,10 @@ export async function resolveCachedImageVariant(input: {
   const pending = inFlight.get(key);
   if (pending) return pending;
 
-  const job = generate(sharp, input.absolutePath, targetPath, input.variant)
+  const job = withConversionSlot(async () => {
+    // Outra requisição pode ter gerado enquanto esta esperava a vez.
+    if (!(await fileExists(targetPath))) await generate(sharp, input.absolutePath, targetPath, input.variant);
+  })
     .then(() => targetPath)
     .catch(() => null)
     .finally(() => inFlight.delete(key));
@@ -155,4 +179,59 @@ export function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
     .split(",")
     .map((value) => value.trim())
     .some((value) => value === "*" || value === etag || value.replace(/^W\//, "") === etag.replace(/^W\//, ""));
+}
+
+// Pré-aquecimento (v1.13): converte em segundo plano, UMA foto por vez, as imagens de uma playlist
+// assim que ela é pedida por uma TV — sem esperar cada foto ser sorteada pela primeira vez (com 775
+// fotos, a primeira volta inteira pegaria conversão na hora). Chamado por get-output-state, nunca
+// bloqueia a resposta. Cada foto entra na fila uma vez por processo (warmed); reiniciar o serviço
+// só refaz a checagem — o que já está em disco sai na hora, sem converter de novo.
+export type WarmImageEntry = { absolutePath: string; contentType: string };
+
+const WARM_VARIANTS: ImageVariant[] = ["display", "blur"];
+const warmed = new Set<string>();
+const warmQueue: WarmImageEntry[] = [];
+let warmRunning = false;
+
+async function runWarmQueue(): Promise<void> {
+  if (warmRunning) return;
+  warmRunning = true;
+  try {
+    for (let entry = warmQueue.shift(); entry; entry = warmQueue.shift()) {
+      const info = await stat(entry.absolutePath).catch(() => null);
+      if (!info?.isFile()) continue;
+      for (const variant of WARM_VARIANTS) {
+        await resolveCachedImageVariant({
+          absolutePath: entry.absolutePath,
+          contentType: entry.contentType,
+          size: info.size,
+          mtimeMs: info.mtimeMs,
+          variant,
+        });
+      }
+    }
+  } finally {
+    warmRunning = false;
+  }
+}
+
+export function warmImageVariants(entries: WarmImageEntry[]): void {
+  let added = false;
+  for (const entry of entries) {
+    if (!isResizableImage(entry.contentType) || warmed.has(entry.absolutePath)) continue;
+    warmed.add(entry.absolutePath);
+    warmQueue.push(entry);
+    added = true;
+  }
+  if (added) void runWarmQueue();
+}
+
+// Só para teste.
+export async function drainWarmQueueForTest(): Promise<void> {
+  while (warmRunning || warmQueue.length > 0) await new Promise((resolve) => setTimeout(resolve, 5));
+}
+
+export function resetWarmQueueForTest(): void {
+  warmed.clear();
+  warmQueue.length = 0;
 }

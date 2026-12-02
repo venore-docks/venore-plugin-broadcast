@@ -12,11 +12,14 @@ import {
   DEFAULT_WEBPAGE_SLIDE_DURATION_SECONDS,
 } from "../../../shared/playback-defaults";
 import {
+  BROADCAST_ROOT_FOLDER,
   BROADCAST_SETTINGS,
   type BroadcastAgendaAnimationStyle,
   type BroadcastAgendaViewSize,
 } from "../../../shared/settings";
 import { forgetSyncCursor, resolveSyncCursor } from "../../../runtime/sync-cursor";
+import { warmImageVariants } from "../../../runtime/image-cache";
+import { resolveWithinRoot } from "../../../shared/sandboxed-path";
 import { perOutputDurationFactor, resolveShuffleCursor, shuffleCursorKey } from "../../../runtime/shuffle-cursor";
 import { isWithinActiveHours, resolveScheduledPlaylistId } from "../../../shared/playlist-schedule";
 import { normalizeSlideshow, type BroadcastPlaylistSlideshow } from "../../../shared/slideshow";
@@ -333,6 +336,16 @@ export async function getOutputState(query: GetOutputStateQuery): Promise<GetOut
   for (const playlistId of videoPlaylistIds) {
     const items = await findVisiblePlaylistItemsByPlaylistId(playlistId);
     playlistItemsByPlaylistId[playlistId] = await Promise.all(items.map((item) => classifyPlaylistItem(item, timeZone)));
+    // Cache de imagens (v1.13): começa a converter em segundo plano as fotos locais desta
+    // playlist (runtime/image-cache.ts). Não espera — a fila roda sozinha, uma foto por vez.
+    warmImageVariants(
+      items.flatMap((item) => {
+        if (item.sourceType !== "local" || !item.relativePath) return [];
+        const contentType = streamableContentTypeForExtension(path.extname(item.relativePath));
+        const absolutePath = contentType?.startsWith("image/") ? resolveWithinRoot(BROADCAST_ROOT_FOLDER, item.relativePath) : null;
+        return contentType && absolutePath ? [{ absolutePath, contentType }] : [];
+      }),
+    );
     // Playlist apagada (row null) ou linha antiga: normalizeSlideshow cai no padrão (imagem parada,
     // corte seco) — a view nunca precisa tratar ausência.
     const slideshow = normalizeSlideshow((await findPlaylistSlideshowRow(playlistId)) ?? {});

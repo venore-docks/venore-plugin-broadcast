@@ -18,6 +18,8 @@ const settings = (overrides: Partial<BroadcastPlaylistSlideshow> = {}): Broadcas
   motionStrength: "medium",
   transition: "none",
   transitionMs: 700,
+  imageSeconds: null,
+  shuffle: false,
   ...overrides,
 });
 
@@ -148,5 +150,22 @@ describe("ImageSlideStack", () => {
     render(slideA, settings({ motion: "zoom-in", transition: "fade" }), { frozen: true });
     expect(frontImages()[0].style.animationPlayState).toBe("paused");
     expect((frontImages()[0].parentElement as HTMLElement).style.animationPlayState).toBe("paused");
+  });
+
+  // v1.13 — foto em retrato aparece inteira, com o fundo borrado (miniatura do cache) atrás.
+  it("switches a portrait photo to the whole-photo framing with the blurred background once its size is known", () => {
+    render({ key: "p", itemId: "item-portrait", durationSeconds: 10 }, settings());
+    expect(frontImages()).toHaveLength(1);
+
+    const image = frontImages()[0];
+    Object.defineProperty(image, "naturalWidth", { value: 3000, configurable: true });
+    Object.defineProperty(image, "naturalHeight", { value: 4000, configurable: true });
+    act(() => {
+      image.dispatchEvent(new dom.window.Event("load"));
+    });
+
+    const sources = frontImages().map((img) => img.getAttribute("src"));
+    expect(sources).toEqual(["/api/broadcast/stream/item-portrait?v=blur", "/api/broadcast/stream/item-portrait?v=display"]);
+    expect(frontImages()[1].className).toContain("object-contain");
   });
 });

@@ -3,13 +3,16 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  drainWarmQueueForTest,
   etagMatches,
   imageCacheKey,
   imageEtag,
   isResizableImage,
   parseImageVariant,
+  resetWarmQueueForTest,
   resolveCachedImageVariant,
   setSharpForTest,
+  warmImageVariants,
 } from "./image-cache";
 
 // sharp falso: registra a cadeia de chamadas e grava um arquivo no toFile. O sharp de verdade não
@@ -124,5 +127,31 @@ describe("image-cache", () => {
     expect(etagMatches(etag.replace(/^W\//, ""), etag)).toBe(true);
     expect(etagMatches(null, etag)).toBe(false);
     expect(etagMatches('"other"', etag)).toBe(false);
+  });
+
+  it("warms each photo once in the background (display + blur), skipping missing files and non-images", async () => {
+    resetWarmQueueForTest();
+    const calls: string[] = [];
+    setSharpForTest(fakeSharp(calls));
+    const other = path.join(cacheDir, "outra.png");
+    await writeFile(other, "png");
+
+    warmImageVariants([
+      { absolutePath: sourcePath, contentType: "image/jpeg" },
+      { absolutePath: other, contentType: "image/png" },
+      { absolutePath: path.join(cacheDir, "sumiu.jpg"), contentType: "image/jpeg" },
+      { absolutePath: path.join(cacheDir, "clip.mp4"), contentType: "video/mp4" },
+    ]);
+    // Pedir de novo a mesma playlist não enfileira de novo.
+    warmImageVariants([{ absolutePath: sourcePath, contentType: "image/jpeg" }]);
+    await drainWarmQueueForTest();
+
+    expect(calls.filter((call) => call.startsWith("open:")).sort()).toEqual([
+      "open:foto.jpg",
+      "open:foto.jpg",
+      "open:outra.png",
+      "open:outra.png",
+    ]);
+    expect(calls.filter((call) => call === "blur")).toHaveLength(2);
   });
 });

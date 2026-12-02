@@ -1,3 +1,4 @@
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getMediaAsset = vi.fn();
@@ -16,6 +17,12 @@ vi.mock("@venore/plugin-sdk/brand", () => ({
 }));
 
 const resolveRegionWeather = vi.fn();
+// Cache de imagens (v1.13): o pré-aquecimento é fire-and-forget; aqui só confere quem entra na fila.
+const warmImageVariants = vi.fn();
+vi.mock("../../../runtime/image-cache", () => ({
+  warmImageVariants: (...args: unknown[]) => warmImageVariants(...args),
+}));
+
 vi.mock("../../../runtime/region-weather", () => ({
   resolveRegionWeather: (...args: unknown[]) => resolveRegionWeather(...args),
 }));
@@ -59,6 +66,7 @@ vi.mock("./store", () => ({
 describe("getOutputState", () => {
   beforeEach(() => {
     getMediaAsset.mockReset();
+    warmImageVariants.mockReset();
     getSetting.mockReset();
     getBrandConfig.mockReset();
     resolveRegionWeather.mockReset();
@@ -288,6 +296,10 @@ describe("getOutputState", () => {
       ["img-2", 8],
       ["vid-1", null],
     ]);
+    // Só as imagens locais vão pro pré-aquecimento do cache (vídeo não).
+    const warmed = warmImageVariants.mock.calls.flatMap(([entries]) => entries as Array<{ absolutePath: string; contentType: string }>);
+    expect(warmed.map((entry) => path.basename(entry.absolutePath)).sort()).toEqual(["a.jpg", "b.png"]);
+    expect(warmed.every((entry) => entry.contentType.startsWith("image/"))).toBe(true);
   });
 
   it("defaults webpage items to 60s and news items to 30s when no duration is set", async () => {
