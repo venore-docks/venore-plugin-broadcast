@@ -1733,6 +1733,8 @@ function OutputContentTab({
             items={itemsByPlaylist[ownPlaylist.id] ?? []}
             itemMediaById={itemMediaById}
             agendaEventById={agendaEventById}
+            shuffle={ownPlaylist.slideshowShuffle}
+            imageSecondsOverride={ownPlaylist.slideshowImageSeconds}
           />
           <PlaylistAddSection playlist={ownPlaylist} agendas={agendas} agendaEvents={agendaEvents} />
         </>

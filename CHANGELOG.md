@@ -4,6 +4,24 @@ Todas as mudanças notáveis do Broadcast Studio (`@venore/plugin-broadcast`), p
 livre — este arquivo é pra alguém entender rápido "o que mudou de X pra Y" sem entrar no `git log`;
 as tags no GitHub continuam sendo a fonte exata de cada release.
 
+## v1.12.0
+
+- **Tempo de cada imagem na configuração do slideshow.** Novo campo "Tempo de cada imagem (segundos)" no
+  card da playlist → "Slideshow das imagens". Preenchido, vale para todas as imagens da playlist, por cima do
+  tempo de cada item. Vazio mantém o comportamento anterior (tempo de cada item, padrão 15s). Vídeo não muda.
+- **Ordem aleatória em cada tela.** Nova opção no slideshow da playlist: cada tela que toca a playlist sorteia
+  a própria ordem entre todos os itens e troca sozinha, sem sincronizar com as outras telas. Ao fim da volta
+  a ordem é sorteada de novo (sem repetir a última foto no começo). Sorteio independente: com muitas fotos é
+  raro, mas duas telas podem coincidir na mesma foto. Item novo entra no fim da volta atual sem reiniciar.
+  Com a opção desligada, a reprodução sincronizada continua igual.
+- **Lista de itens para playlists grandes.** Acima de 30 itens, a lista mostra o total por tipo, ganha busca
+  por nome do arquivo/título e monta 50 linhas por vez ("Mostrar mais"). Sem busca, arrastar entre as linhas
+  visíveis continua reordenando; com busca ou com ordem aleatória, as linhas ficam fixas. Com o tempo da
+  playlist preenchido, a linha da imagem mostra esse tempo.
+- Duplicar playlist e exportar/importar pacote levam os dois campos novos (pacote antigo importa sem eles).
+- Migration `0022_playlist_slideshow_time_shuffle` (`slideshow_image_seconds`, nulo, 1–3600;
+  `slideshow_shuffle`, padrão false).
+
 ## v1.11.0
 
 - **"Imagens da pasta" com escolha de subpasta.** O fluxo ganhou o campo "Pasta", com `images/` e cada

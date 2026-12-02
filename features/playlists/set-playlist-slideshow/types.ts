@@ -15,6 +15,9 @@ export type SetPlaylistSlideshowInput = {
   motionStrength: unknown;
   transition: unknown;
   transitionMs: unknown;
+  // v1.12 — vazio = cada imagem usa o próprio tempo; checkbox "on" = ordem aleatória por tela.
+  imageSeconds?: unknown;
+  shuffle?: unknown;
 };
 
 export type SetPlaylistSlideshowResult = OperationResult<BroadcastPlaylistRecord>;

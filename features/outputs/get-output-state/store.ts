@@ -238,6 +238,8 @@ export async function findPlaylistSlideshowRow(playlistId: string): Promise<{
   slideshowMotionStrength: string;
   slideshowTransition: string;
   slideshowTransitionMs: number;
+  slideshowImageSeconds: number | null;
+  slideshowShuffle: boolean;
 } | null> {
   const [row] = await db
     .select({
@@ -245,6 +247,8 @@ export async function findPlaylistSlideshowRow(playlistId: string): Promise<{
       slideshowMotionStrength: broadcastPlaylists.slideshowMotionStrength,
       slideshowTransition: broadcastPlaylists.slideshowTransition,
       slideshowTransitionMs: broadcastPlaylists.slideshowTransitionMs,
+      slideshowImageSeconds: broadcastPlaylists.slideshowImageSeconds,
+      slideshowShuffle: broadcastPlaylists.slideshowShuffle,
     })
     .from(broadcastPlaylists)
     .where(eq(broadcastPlaylists.id, playlistId))

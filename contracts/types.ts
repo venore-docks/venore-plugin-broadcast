@@ -54,6 +54,9 @@ export type BroadcastPlaylistRecord = {
   slideshowMotionStrength: SlideshowMotionStrength;
   slideshowTransition: SlideshowTransition;
   slideshowTransitionMs: number;
+  // v1.12: tempo de cada imagem definido na playlist (null = o de cada item) e ordem aleatória por tela.
+  slideshowImageSeconds: number | null;
+  slideshowShuffle: boolean;
   createdAt: Date;
   updatedAt: Date;
 };

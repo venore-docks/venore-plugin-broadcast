@@ -7,6 +7,8 @@ import {
   SLIDESHOW_TRANSITION_MAX_MS,
   SLIDESHOW_TRANSITION_MIN_MS,
   type BroadcastPlaylistSlideshow,
+  SLIDESHOW_IMAGE_SECONDS_MAX,
+  SLIDESHOW_IMAGE_SECONDS_MIN,
 } from "./slideshow";
 
 // Formato do pacote de export/import (telas + playlists + agenda) do Broadcast Studio — mesma
@@ -179,6 +181,9 @@ const exportedSlideshowSchema = z.object({
   motionStrength: z.enum(SLIDESHOW_MOTION_STRENGTHS),
   transition: z.enum(SLIDESHOW_TRANSITIONS),
   transitionMs: z.number().int().min(SLIDESHOW_TRANSITION_MIN_MS).max(SLIDESHOW_TRANSITION_MAX_MS),
+  // v1.12 — pacote exportado antes não traz: importa sem tempo da playlist e sem ordem aleatória.
+  imageSeconds: z.number().int().min(SLIDESHOW_IMAGE_SECONDS_MIN).max(SLIDESHOW_IMAGE_SECONDS_MAX).nullable().default(null),
+  shuffle: z.boolean().default(false),
 });
 
 const exportedPlaylistSchema = z.object({

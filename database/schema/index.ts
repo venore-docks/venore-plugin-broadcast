@@ -79,6 +79,9 @@ export const broadcastPlaylists = broadcastSchema.table(
   slideshowMotionStrength: text("slideshow_motion_strength").notNull().default("medium"),
   slideshowTransition: text("slideshow_transition").notNull().default("none"),
   slideshowTransitionMs: integer("slideshow_transition_ms").notNull().default(700),
+  // v1.12 — ver shared/slideshow.ts. null = cada imagem usa o próprio tempo.
+  slideshowImageSeconds: integer("slideshow_image_seconds"),
+  slideshowShuffle: boolean("slideshow_shuffle").notNull().default(false),
   // Playlist dedicada a UMA tela (modelo 1:1 — pedido explícito: "criar playlist dedicada por
   // tela", em vez de uma playlist compartilhada por várias telas). Preenchido quando a playlist
   // nasce junto com a saída (create-output/store.ts); null pra playlist "compartilhada" criada à
@@ -106,6 +109,10 @@ export const broadcastPlaylists = broadcastSchema.table(
       sql`${table.slideshowTransition} in ('none','fade','slide','zoom','wipe','mix')`,
     ),
     check("broadcast_playlists_slideshow_transition_ms_check", sql`${table.slideshowTransitionMs} between 200 and 3000`),
+    check(
+      "broadcast_playlists_slideshow_image_seconds_check",
+      sql`${table.slideshowImageSeconds} is null or ${table.slideshowImageSeconds} between 1 and 3600`,
+    ),
   ],
 );
 

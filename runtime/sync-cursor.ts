@@ -107,3 +107,10 @@ export function advanceSyncCursor(playlistId: string, reportedItemId: string, or
   map.set(playlistId, { itemIndex: nextPos, itemId: orderedItemIds[nextPos], startedAtMs: Date.now() });
   return true;
 }
+
+// Ordem aleatória por tela (v1.12): a playlist sai da reprodução sincronizada. Descarta o cursor
+// compartilhado dela, senão o indicador de drift do admin (peekAllSyncCursors) compararia as telas
+// com um item que ninguém mais segue e marcaria todas como fora de sincronia.
+export function forgetSyncCursor(playlistId: string): void {
+  getMap().delete(playlistId);
+}

@@ -10,13 +10,13 @@ Histórico de mudanças em [CHANGELOG.md](CHANGELOG.md).
 | Conceito | Papel |
 | --- | --- |
 | **Tela (output)** | Uma URL (`/ext/broadcast/out/:token`) que abre na TV. Acesso por `token`; PIN opcional. |
-| **Playlist** | Sequência de vídeos / imagens / páginas web / notícias / eventos de agenda / quadro de métricas. Playlist só de imagens toca como slideshow (movimento e transição configuráveis por playlist). "Imagens da pasta" escaneia uma subpasta de `images/` por vez. |
+| **Playlist** | Sequência de vídeos / imagens / páginas web / notícias / eventos de agenda / quadro de métricas. Playlist só de imagens toca como slideshow (movimento, transição, tempo de cada imagem e ordem aleatória por tela configuráveis por playlist). "Imagens da pasta" escaneia uma subpasta de `images/` por vez. |
 | **Cena / Camada** | Toda tela nasce com a cena fixa de 3 camadas (vídeo / agenda / aviso). Não se edita camada à mão. |
 | **Agenda** | Várias agendas nomeadas, evento com recorrência semanal, importação por CSV. Pode ser ligada a um setor do plugin Calendários (dependência opcional). |
 | **Aviso rápido** | Faixa que sobrepõe o conteúdo e expira sozinha; manual ou agendado/recorrente, com preview antes de publicar. |
 | **Takeover** | Conteúdo em tela cheia que substitui tudo temporariamente. |
 | **Transmissão ao vivo** | Embed de transmissão do YouTube, com legenda opcional por tela. |
-| **Grupo de telas** | Telas do mesmo grupo reproduzem sincronizadas; o admin mostra o drift entre elas. |
+| **Grupo de telas** | Telas do mesmo grupo reproduzem sincronizadas; o admin mostra o drift entre elas. Playlist em ordem aleatória por tela sai da sincronia: cada tela sorteia a própria ordem. |
 
 Também há horário de funcionamento, congelar/recarregar/colocar offline, ações em massa, duplicar tela,
 exportar/importar pacote (inclusive de uma tela só), rodapé, ticker, gaveta e fallback por tela.
@@ -76,7 +76,7 @@ antes de qualquer deploy diferente.
 
 1. **Processo único obrigatório.** O barramento SSE das saídas (`runtime/output-bus.ts`), o cursor de
    sincronização (`runtime/sync-cursor.ts`), a telemetria (`runtime/output-beacon.ts`), o limitador de PIN
-   (`runtime/pin-attempts.ts`), o rate limit (`runtime/rate-limit.ts`) e o `diagnostics-bus.ts` guardam estado
+   (`runtime/pin-attempts.ts`), o cursor da ordem aleatória por tela (`runtime/shuffle-cursor.ts`), o rate limit (`runtime/rate-limit.ts`) e o `diagnostics-bus.ts` guardam estado
    em memória (`globalThis`), por processo. Em deploy multi-instância: eventos SSE não propagam entre
    instâncias, telas do grupo perdem a sincronia e os limitadores ficam contornáveis. **Pré-requisito para
    escalar horizontalmente:** trocar esses módulos por Redis (ou equivalente). Adiado por decisão: o deploy

@@ -36,8 +36,19 @@ describe("normalizeSlideshow", () => {
         slideshowMotionStrength: "strong",
         slideshowTransition: "wipe",
         slideshowTransitionMs: 1200,
+        slideshowImageSeconds: 8,
+        slideshowShuffle: true,
       }),
-    ).toEqual({ motion: "pan-left", motionStrength: "strong", transition: "wipe", transitionMs: 1200 });
+    ).toEqual({ motion: "pan-left", motionStrength: "strong", transition: "wipe", transitionMs: 1200, imageSeconds: 8, shuffle: true });
+  });
+
+  // v1.12 — tempo fora da faixa ou lixo vira "sem tempo da playlist"; shuffle só com true de verdade.
+  it("drops an invalid image time and treats anything but true as no shuffle", () => {
+    const result = normalizeSlideshow({ slideshowImageSeconds: 0, slideshowShuffle: "yes" });
+    expect(result.imageSeconds).toBeNull();
+    expect(result.shuffle).toBe(false);
+    expect(normalizeSlideshow({ slideshowImageSeconds: 99999 }).imageSeconds).toBeNull();
+    expect(normalizeSlideshow({ slideshowImageSeconds: 7.6 }).imageSeconds).toBe(8);
   });
 });
 
@@ -120,8 +131,19 @@ describe("parseSlideshowInput", () => {
   it("accepts a valid config (numeric string duration from a form)", () => {
     expect(parseSlideshowInput({ ...valid, transitionMs: "600" })).toEqual({
       ok: true,
-      value: { motion: "mix", motionStrength: "soft", transition: "fade", transitionMs: 600 },
+      value: { motion: "mix", motionStrength: "soft", transition: "fade", transitionMs: 600, imageSeconds: null, shuffle: false },
     });
+  });
+
+  it("reads the image time and the shuffle checkbox from the form", () => {
+    expect(parseSlideshowInput({ ...valid, imageSeconds: "10", shuffle: "on" })).toEqual({
+      ok: true,
+      value: { motion: "mix", motionStrength: "soft", transition: "fade", transitionMs: 600, imageSeconds: 10, shuffle: true },
+    });
+    // Campo vazio = cada imagem usa o próprio tempo; checkbox desmarcado não vem no FormData (null).
+    const empty = parseSlideshowInput({ ...valid, imageSeconds: "", shuffle: null });
+    expect(empty.ok && empty.value.imageSeconds).toBeNull();
+    expect(empty.ok && empty.value.shuffle).toBe(false);
   });
 
   it.each([
@@ -131,6 +153,9 @@ describe("parseSlideshowInput", () => {
     [{ ...valid, transitionMs: 100 }, "transitionMs"],
     [{ ...valid, transitionMs: 4000 }, "transitionMs"],
     [{ ...valid, transitionMs: "abc" }, "transitionMs"],
+    [{ ...valid, imageSeconds: "0" }, "imageSeconds"],
+    [{ ...valid, imageSeconds: "5000" }, "imageSeconds"],
+    [{ ...valid, imageSeconds: "abc" }, "imageSeconds"],
   ])("rejects %j", (input, field) => {
     const result = parseSlideshowInput(input);
     expect(result.ok).toBe(false);

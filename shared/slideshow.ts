@@ -23,11 +23,24 @@ export const SLIDESHOW_TRANSITION_MAX_MS = 3000;
 // Pedido explícito do usuário no roadmap: crossfade "dinâmico e RÁPIDO — nunca lento/arrastado".
 export const SLIDESHOW_DEFAULT_TRANSITION_MS = 700;
 
+// Tempo de cada imagem definido NA PLAYLIST (v1.12) — pedido explícito: "configurar o tempo ...
+// na configuração do slideshow, não na imagem. São 700 imagens." null = cada imagem usa o próprio
+// tempo (comportamento até a v1.11); preenchido, vale para TODAS as imagens da playlist, por cima
+// do tempo individual.
+export const SLIDESHOW_IMAGE_SECONDS_MIN = 1;
+export const SLIDESHOW_IMAGE_SECONDS_MAX = 3600;
+
 export type BroadcastPlaylistSlideshow = {
   motion: SlideshowMotion;
   motionStrength: SlideshowMotionStrength;
   transition: SlideshowTransition;
   transitionMs: number;
+  imageSeconds: number | null;
+  // Ordem aleatória por tela (v1.12): cada tela que toca a playlist sorteia a própria ordem e
+  // avança sozinha — sai da reprodução sincronizada. Pedido explícito: uma playlist em 6 telas,
+  // "cada tela toque imagens de forma aleatória, não toquem as mesmas fotos" (sorteio
+  // independente — o usuário escolheu isso em vez de repartir as fotos entre as telas).
+  shuffle: boolean;
 };
 
 // Sem movimento e sem transição = comportamento de antes da v1.10 (corte seco, imagem parada), pra
@@ -37,6 +50,8 @@ export const DEFAULT_PLAYLIST_SLIDESHOW: BroadcastPlaylistSlideshow = {
   motionStrength: "medium",
   transition: "none",
   transitionMs: SLIDESHOW_DEFAULT_TRANSITION_MS,
+  imageSeconds: null,
+  shuffle: false,
 };
 
 export const SLIDESHOW_MOTION_LABELS: Record<SlideshowMotion, string> = {
@@ -80,6 +95,15 @@ export function clampTransitionMs(value: number): number {
   return Math.min(SLIDESHOW_TRANSITION_MAX_MS, Math.max(SLIDESHOW_TRANSITION_MIN_MS, Math.round(value)));
 }
 
+// null quando vazio/inválido/fora da faixa — "sem tempo da playlist", cada imagem usa o próprio.
+export function normalizeImageSeconds(value: unknown): number | null {
+  const seconds = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
+  if (!Number.isFinite(seconds)) return null;
+  const rounded = Math.round(seconds);
+  if (rounded < SLIDESHOW_IMAGE_SECONDS_MIN || rounded > SLIDESHOW_IMAGE_SECONDS_MAX) return null;
+  return rounded;
+}
+
 // Lê a configuração de qualquer linha crua (banco/estado serializado) sem confiar nos valores:
 // campo desconhecido cai no padrão, duração é limitada. Assim uma linha antiga/corrompida nunca
 // derruba a view.
@@ -88,6 +112,8 @@ export function normalizeSlideshow(raw: {
   slideshowMotionStrength?: unknown;
   slideshowTransition?: unknown;
   slideshowTransitionMs?: unknown;
+  slideshowImageSeconds?: unknown;
+  slideshowShuffle?: unknown;
 }): BroadcastPlaylistSlideshow {
   return {
     motion: isSlideshowMotion(raw.slideshowMotion) ? raw.slideshowMotion : DEFAULT_PLAYLIST_SLIDESHOW.motion,
@@ -99,6 +125,8 @@ export function normalizeSlideshow(raw: {
       typeof raw.slideshowTransitionMs === "number"
         ? clampTransitionMs(raw.slideshowTransitionMs)
         : DEFAULT_PLAYLIST_SLIDESHOW.transitionMs,
+    imageSeconds: normalizeImageSeconds(raw.slideshowImageSeconds),
+    shuffle: raw.slideshowShuffle === true,
   };
 }
 
@@ -192,6 +220,9 @@ export function parseSlideshowInput(input: {
   motionStrength: unknown;
   transition: unknown;
   transitionMs: unknown;
+  // Campo vazio/ausente = sem tempo da playlist (null). Checkbox de formulário: "on" = ligado.
+  imageSeconds?: unknown;
+  shuffle?: unknown;
 }): { ok: true; value: BroadcastPlaylistSlideshow } | { ok: false; error: SlideshowValidationError } {
   if (!isSlideshowMotion(input.motion)) {
     return { ok: false, error: { field: "motion", message: "Movimento inválido." } };
@@ -212,6 +243,18 @@ export function parseSlideshowInput(input: {
       },
     };
   }
+  const rawSeconds = input.imageSeconds;
+  const secondsGiven = rawSeconds != null && !(typeof rawSeconds === "string" && rawSeconds.trim() === "");
+  const imageSeconds = secondsGiven ? normalizeImageSeconds(rawSeconds) : null;
+  if (secondsGiven && imageSeconds === null) {
+    return {
+      ok: false,
+      error: {
+        field: "imageSeconds",
+        message: `O tempo de cada imagem deve ficar entre ${SLIDESHOW_IMAGE_SECONDS_MIN} e ${SLIDESHOW_IMAGE_SECONDS_MAX} segundos (ou vazio).`,
+      },
+    };
+  }
   return {
     ok: true,
     value: {
@@ -219,6 +262,8 @@ export function parseSlideshowInput(input: {
       motionStrength: input.motionStrength,
       transition: input.transition,
       transitionMs: Math.round(ms),
+      imageSeconds,
+      shuffle: input.shuffle === true || input.shuffle === "on" || input.shuffle === "true",
     },
   };
 }

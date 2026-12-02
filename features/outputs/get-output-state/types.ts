@@ -91,7 +91,9 @@ export type BroadcastOutputState = {
   // começou, medido no SERVIDOR — a view usa um relógio monotônico local a partir daí, sem
   // comparar relógios de máquinas). Ao terminar o item, faz POST em
   // /api/broadcast/output/:token/sync-advance em vez de avançar sozinha. null = sem sincronização.
-  sync: { playlistId: string; itemIndex: number; itemId: string; elapsedMs: number } | null;
+  // perOutput (v1.12): true quando a playlist está em "ordem aleatória por tela" — o cursor é só
+  // desta tela (runtime/shuffle-cursor.ts) e a lista de itens já vem na ordem sorteada dela.
+  sync: { playlistId: string; itemIndex: number; itemId: string; elapsedMs: number; perOutput: boolean } | null;
 };
 
 export type GetOutputStateResult = OperationResult<BroadcastOutputState>;

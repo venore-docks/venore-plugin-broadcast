@@ -239,7 +239,7 @@ describe("getOutputState", () => {
     const { getOutputState } = await import("./service");
     const styled = await getOutputState({ token: "tok-1" });
     expect(styled.success && styled.data.playlistSlideshowByPlaylistId).toEqual({
-      p1: { motion: "pan-left", motionStrength: "soft", transition: "wipe", transitionMs: 900 },
+      p1: { motion: "pan-left", motionStrength: "soft", transition: "wipe", transitionMs: 900, imageSeconds: null, shuffle: false },
     });
 
     findPlaylistSlideshowRow.mockResolvedValue({
@@ -254,7 +254,40 @@ describe("getOutputState", () => {
       motionStrength: "soft",
       transition: "none",
       transitionMs: 3000,
+      imageSeconds: null,
+      shuffle: false,
     });
+  });
+
+  // v1.12 — tempo de cada imagem definido na playlist vale por cima do tempo do item; vídeo não muda.
+  it("applies the playlist image time to every image item, over the item's own time", async () => {
+    findOutputByToken.mockResolvedValue({ id: "o1", drawerOpen: false, currentSceneId: "s1" });
+    findSceneById.mockResolvedValue({ id: "s1", name: "Principal" });
+    findLayersBySceneId.mockResolvedValue([{ id: "l1", type: "video", config: { playlistId: "p1" } }]);
+    findVisiblePlaylistItemsByPlaylistId.mockResolvedValue([
+      { id: "img-1", order: 0, sourceType: "local", relativePath: "images/a.jpg", mediaAssetId: null, url: null, durationSeconds: 30, withAudio: false },
+      { id: "img-2", order: 1, sourceType: "local", relativePath: "images/b.png", mediaAssetId: null, url: null, durationSeconds: null, withAudio: false },
+      { id: "vid-1", order: 2, sourceType: "local", relativePath: "videos/c.mp4", mediaAssetId: null, url: null, durationSeconds: null, withAudio: false },
+    ]);
+    findPlaylistSlideshowRow.mockResolvedValue({
+      slideshowMotion: "none",
+      slideshowMotionStrength: "medium",
+      slideshowTransition: "fade",
+      slideshowTransitionMs: 700,
+      slideshowImageSeconds: 8,
+      slideshowShuffle: false,
+    });
+
+    const { getOutputState } = await import("./service");
+    const result = await getOutputState({ token: "tok-1" });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.data.playlistItemsByPlaylistId.p1.map((item) => [item.id, item.durationSeconds])).toEqual([
+      ["img-1", 8],
+      ["img-2", 8],
+      ["vid-1", null],
+    ]);
   });
 
   it("defaults webpage items to 60s and news items to 30s when no duration is set", async () => {
@@ -727,11 +760,11 @@ describe("getOutputState", () => {
       expect(resultA.success && resultB.success).toBe(true);
       if (!resultA.success || !resultB.success) return;
 
-      expect(resultA.data.sync).toEqual({ playlistId: "shared-playlist", itemIndex: 0, itemId: "item-1", elapsedMs: 0 });
+      expect(resultA.data.sync).toEqual({ playlistId: "shared-playlist", itemIndex: 0, itemId: "item-1", elapsedMs: 0, perOutput: false });
       // Mesmo item/índice da saída A — o cursor é da PLAYLIST, compartilhado entre as duas saídas
       // que a tocam, não um estado por saída. elapsedMs maior porque B pediu 2,5s depois de A, mas
       // o item começou no mesmo instante pras duas (mesmo startedAtMs no cursor compartilhado).
-      expect(resultB.data.sync).toEqual({ playlistId: "shared-playlist", itemIndex: 0, itemId: "item-1", elapsedMs: 2500 });
+      expect(resultB.data.sync).toEqual({ playlistId: "shared-playlist", itemIndex: 0, itemId: "item-1", elapsedMs: 2500, perOutput: false });
     });
 
     it("uma saída sem playlist compartilhada não é afetada pelo cursor de outra playlist", async () => {
@@ -768,6 +801,57 @@ describe("getOutputState", () => {
       expect(resultA.data.sync?.playlistId).toBe("shared-playlist");
       expect(resultC.data.sync?.playlistId).toBe("solo-playlist");
       expect(resultA.data.sync?.itemId).not.toBe(resultC.data.sync?.itemId);
+    });
+  });
+
+  // v1.12 — ordem aleatória por tela: cada tela recebe a própria ordem e o próprio cursor.
+  describe("shuffle (ordem aleatória por tela)", () => {
+    afterEach(() => {
+      delete (globalThis as { __broadcastShuffleCursors?: unknown }).__broadcastShuffleCursors;
+      delete (globalThis as { __broadcastSyncCursors?: unknown }).__broadcastSyncCursors;
+    });
+
+    it("sends each screen its own shuffled order with a per-output cursor, keeping every item", async () => {
+      findOutputByToken.mockImplementation(async (token: string) => ({ id: `o-${token}`, drawerOpen: false, currentSceneId: "s1" }));
+      findSceneById.mockResolvedValue({ id: "s1", name: "Principal" });
+      findLayersBySceneId.mockResolvedValue([{ id: "l1", type: "video", config: { playlistId: "p-fotos" } }]);
+      findVisiblePlaylistItemsByPlaylistId.mockResolvedValue(
+        Array.from({ length: 30 }, (_, i) => ({
+          id: `img-${i}`,
+          order: i,
+          sourceType: "local",
+          relativePath: `images/formatura/${i}.jpg`,
+          mediaAssetId: null,
+          url: null,
+          durationSeconds: null,
+          withAudio: false,
+        })),
+      );
+      findPlaylistSlideshowRow.mockResolvedValue({
+        slideshowMotion: "none",
+        slideshowMotionStrength: "medium",
+        slideshowTransition: "fade",
+        slideshowTransitionMs: 700,
+        slideshowImageSeconds: 10,
+        slideshowShuffle: true,
+      });
+
+      const { getOutputState } = await import("./service");
+      const a = await getOutputState({ token: "tok-a" });
+      const b = await getOutputState({ token: "tok-b" });
+      expect(a.success && b.success).toBe(true);
+      if (!a.success || !b.success) return;
+
+      const orderA = a.data.playlistItemsByPlaylistId["p-fotos"].map((item) => item.id);
+      const orderB = b.data.playlistItemsByPlaylistId["p-fotos"].map((item) => item.id);
+      expect([...orderA].sort()).toEqual(Array.from({ length: 30 }, (_, i) => `img-${i}`).sort());
+      expect(orderA).not.toEqual(orderB);
+      expect(a.data.sync).toMatchObject({ playlistId: "p-fotos", itemIndex: 0, itemId: orderA[0], perOutput: true });
+      expect(b.data.sync).toMatchObject({ playlistId: "p-fotos", itemIndex: 0, itemId: orderB[0], perOutput: true });
+
+      // A mesma tela pedindo de novo mantém a ordem dela (não resorteia a cada refresh).
+      const again = await getOutputState({ token: "tok-a" });
+      expect(again.success && again.data.playlistItemsByPlaylistId["p-fotos"].map((item) => item.id)).toEqual(orderA);
     });
   });
 });

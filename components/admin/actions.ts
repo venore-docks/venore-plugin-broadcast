@@ -225,6 +225,9 @@ export async function setPlaylistSlideshowAction(_prevState: BroadcastActionStat
     motionStrength: formData.get("motionStrength"),
     transition: formData.get("transition"),
     transitionMs: formData.get("transitionMs"),
+    imageSeconds: formData.get("imageSeconds"),
+    // Checkbox desmarcado não vai no FormData — null vira false no parse.
+    shuffle: formData.get("shuffle"),
   });
   if (!result.success) return { error: result.error.message };
 

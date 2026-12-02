@@ -16,7 +16,8 @@ import {
   type BroadcastAgendaAnimationStyle,
   type BroadcastAgendaViewSize,
 } from "../../../shared/settings";
-import { resolveSyncCursor } from "../../../runtime/sync-cursor";
+import { forgetSyncCursor, resolveSyncCursor } from "../../../runtime/sync-cursor";
+import { resolveShuffleCursor, shuffleCursorKey } from "../../../runtime/shuffle-cursor";
 import { isWithinActiveHours, resolveScheduledPlaylistId } from "../../../shared/playlist-schedule";
 import { normalizeSlideshow, type BroadcastPlaylistSlideshow } from "../../../shared/slideshow";
 import { normalizeTimeZone } from "../../../shared/timezone";
@@ -334,7 +335,17 @@ export async function getOutputState(query: GetOutputStateQuery): Promise<GetOut
     playlistItemsByPlaylistId[playlistId] = await Promise.all(items.map((item) => classifyPlaylistItem(item, timeZone)));
     // Playlist apagada (row null) ou linha antiga: normalizeSlideshow cai no padrão (imagem parada,
     // corte seco) — a view nunca precisa tratar ausência.
-    playlistSlideshowByPlaylistId[playlistId] = normalizeSlideshow((await findPlaylistSlideshowRow(playlistId)) ?? {});
+    const slideshow = normalizeSlideshow((await findPlaylistSlideshowRow(playlistId)) ?? {});
+    playlistSlideshowByPlaylistId[playlistId] = slideshow;
+    // Tempo de cada imagem definido na playlist (v1.12) vale por cima do tempo do item — pedido
+    // explícito: configurar no slideshow, não imagem por imagem (700 imagens). A view só lê
+    // durationSeconds, então a troca acontece toda aqui.
+    if (slideshow.imageSeconds != null) {
+      const imageSeconds = slideshow.imageSeconds;
+      playlistItemsByPlaylistId[playlistId] = playlistItemsByPlaylistId[playlistId].map((item) =>
+        item.kind === "image" ? { ...item, durationSeconds: imageSeconds } : item,
+      );
+    }
   }
   // "news" agora é um item de playlist manipulável (posição/duração próprias), não mais um
   // checkbox na config da layer — precisa resolver os artigos sempre que algum item classificar
@@ -361,7 +372,28 @@ export async function getOutputState(query: GetOutputStateQuery): Promise<GetOut
   const primaryPlaylistId = primaryVideoLayer ? readStringConfig(primaryVideoLayer.config, "playlistId") : null;
   const syncItems = primaryPlaylistId ? (playlistItemsByPlaylistId[primaryPlaylistId] ?? []) : [];
   let sync: BroadcastOutputState["sync"] = null;
-  if (primaryPlaylistId && syncItems.length > 0) {
+  if (primaryPlaylistId && syncItems.length > 0 && playlistSlideshowByPlaylistId[primaryPlaylistId]?.shuffle) {
+    // Ordem aleatória por tela (v1.12): esta tela sai do cursor compartilhado e ganha a própria
+    // ordem sorteada + o próprio cursor (runtime/shuffle-cursor.ts). Os itens vão pra TV já na
+    // ordem sorteada DESTA tela — a view só indexa o array, não reordena.
+    forgetSyncCursor(primaryPlaylistId);
+    const shuffled = resolveShuffleCursor(
+      shuffleCursorKey(primaryPlaylistId, query.token),
+      syncItems.map((item) => item.id),
+    );
+    const itemById = new Map(syncItems.map((item) => [item.id, item]));
+    playlistItemsByPlaylistId[primaryPlaylistId] = shuffled.order.flatMap((id) => {
+      const item = itemById.get(id);
+      return item ? [item] : [];
+    });
+    sync = {
+      playlistId: primaryPlaylistId,
+      itemIndex: shuffled.itemIndex,
+      itemId: shuffled.itemId,
+      elapsedMs: Math.max(0, Date.now() - shuffled.startedAtMs),
+      perOutput: true,
+    };
+  } else if (primaryPlaylistId && syncItems.length > 0) {
     // resolveSyncCursor já trata o item atual sumir da playlist (editada em cima do grupo tocando)
     // sem saltar pro item 0 — reancora na mesma posição ordinal, ver runtime/sync-cursor.ts.
     const active = resolveSyncCursor(
@@ -373,6 +405,7 @@ export async function getOutputState(query: GetOutputStateQuery): Promise<GetOut
       itemIndex: active.itemIndex,
       itemId: active.itemId,
       elapsedMs: Math.max(0, Date.now() - active.startedAtMs),
+      perOutput: false,
     };
   }
 

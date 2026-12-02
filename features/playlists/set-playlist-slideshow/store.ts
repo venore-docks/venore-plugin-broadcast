@@ -17,6 +17,8 @@ export async function applyPlaylistSlideshow(id: string, slideshow: BroadcastPla
       slideshowMotionStrength: slideshow.motionStrength,
       slideshowTransition: slideshow.transition,
       slideshowTransitionMs: slideshow.transitionMs,
+      slideshowImageSeconds: slideshow.imageSeconds,
+      slideshowShuffle: slideshow.shuffle,
       updatedAt: sql`now()`,
     })
     .where(eq(broadcastPlaylists.id, id))

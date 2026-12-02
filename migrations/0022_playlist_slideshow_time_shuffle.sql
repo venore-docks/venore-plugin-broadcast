@@ -1,0 +1,3 @@
+ALTER TABLE "broadcast"."playlists" ADD COLUMN "slideshow_image_seconds" integer;--> statement-breakpoint
+ALTER TABLE "broadcast"."playlists" ADD COLUMN "slideshow_shuffle" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "broadcast"."playlists" ADD CONSTRAINT "broadcast_playlists_slideshow_image_seconds_check" CHECK ("broadcast"."playlists"."slideshow_image_seconds" is null or "broadcast"."playlists"."slideshow_image_seconds" between 1 and 3600);

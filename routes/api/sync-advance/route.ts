@@ -3,6 +3,7 @@ import { isPluginActive } from "@venore/plugin-sdk";
 import { publishOutputEvent } from "../../../runtime/output-bus";
 import { checkRateLimit } from "../../../runtime/rate-limit";
 import { advanceSyncCursor } from "../../../runtime/sync-cursor";
+import { advanceShuffleCursor, shuffleCursorKey } from "../../../runtime/shuffle-cursor";
 import { findAllOutputTokens } from "../../../shared/output-tokens";
 import { getOutputState } from "../../../index";
 
@@ -41,8 +42,17 @@ export async function POST(request: Request, { params }: { params: Promise<{ tok
   const state = await getOutputState({ token });
   if (!state.success || !state.data.sync) return new NextResponse(null, { status: 204 });
 
-  const { playlistId } = state.data.sync;
+  const { playlistId, perOutput } = state.data.sync;
   const orderedIds = (state.data.playlistItemsByPlaylistId[playlistId] ?? []).map((item) => item.id);
+
+  // Ordem aleatória por tela (v1.12): avança só o cursor DESTA tela e só ela é avisada.
+  if (perOutput) {
+    if (advanceShuffleCursor(shuffleCursorKey(playlistId, token), reportedItemId, orderedIds)) {
+      publishOutputEvent(token, { type: "sync-changed" });
+    }
+    return new NextResponse(null, { status: 204 });
+  }
+
   const advanced = advanceSyncCursor(playlistId, reportedItemId, orderedIds);
 
   if (advanced) {

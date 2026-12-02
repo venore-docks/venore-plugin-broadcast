@@ -21,6 +21,8 @@ export async function duplicatePlaylistWithItems(source: BroadcastPlaylistRecord
         slideshowMotionStrength: source.slideshowMotionStrength,
         slideshowTransition: source.slideshowTransition,
         slideshowTransitionMs: source.slideshowTransitionMs,
+        slideshowImageSeconds: source.slideshowImageSeconds,
+        slideshowShuffle: source.slideshowShuffle,
       })
       .returning();
 

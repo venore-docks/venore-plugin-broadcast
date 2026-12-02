@@ -34,7 +34,7 @@ import { useActionToast } from "@venore/plugin-sdk/ui";
 import { ConfirmAlertDialog, ConfirmDeleteButton } from "./confirm-delete-form";
 import { ListDropdownBadge } from "./list-badge";
 import { useUrlParam } from "./master-detail";
-import { SortableList } from "./sortable-list";
+import { SortableList, type SortableRowRenderProps } from "./sortable-list";
 // Importa direto de contracts/ e shared/, nunca do barrel (@/plugins/broadcast) — mesmo racional
 // de outputs-section.tsx/layer-renderer.tsx: este é um "use client" component, e o barrel arrasta
 // handlers server-only pro bundle do browser.
@@ -47,6 +47,8 @@ import {
   SLIDESHOW_TRANSITION_LABELS,
   SLIDESHOW_TRANSITION_MAX_MS,
   SLIDESHOW_TRANSITION_MIN_MS,
+  SLIDESHOW_IMAGE_SECONDS_MAX,
+  SLIDESHOW_IMAGE_SECONDS_MIN,
 } from "../../shared/slideshow";
 import { streamableContentTypeForExtension } from "../../shared/video-extensions";
 import { resolveEventOccurrenceDate } from "../../shared/weekly-recurrence";
@@ -659,6 +661,8 @@ function PlaylistItemRow({
   setNodeRef,
   style,
   isDragging,
+  sortable = true,
+  imageSecondsOverride = null,
 }: {
   item: BroadcastPlaylistItemRecord;
   itemMedia: PickableMedia | null;
@@ -668,8 +672,15 @@ function PlaylistItemRow({
   setNodeRef: (node: HTMLElement | null) => void;
   style: CSSProperties;
   isDragging: boolean;
+  // false = linha fixa (lista filtrada ou playlist em ordem aleatória) — sem cursor de arrasto.
+  sortable?: boolean;
+  // Tempo de cada imagem definido no slideshow da playlist (v1.12) — mostrado no lugar do tempo
+  // do item, que a TV ignora enquanto ele estiver preenchido.
+  imageSecondsOverride?: number | null;
 }) {
   const [editing, setEditing] = useState(false);
+  const shownDurationSeconds =
+    imageSecondsOverride != null && classifyAdminItem(item, itemMedia) === "image" ? imageSecondsOverride : item.durationSeconds;
   const validity = describeValidityWindow(item);
   const referencedEventTitle = item.agendaEventId ? agendaEventById[item.agendaEventId]?.title : undefined;
   // Só o nome do arquivo, sem a pasta ("videos/intro.mp4" → "intro.mp4") — mesmo rótulo que a TV
@@ -700,7 +711,7 @@ function PlaylistItemRow({
       // Item escondido ganha o mesmo tom de aviso já usado no gatilho do menu de ações — dá pra
       // notar "isto não toca na TV" olhando a lista inteira, sem precisar abrir o menu de cada
       // item pra descobrir.
-      className={`touch-none rounded-panel border p-2.5 text-sm cursor-grab active:cursor-grabbing ${
+      className={`rounded-panel border p-2.5 text-sm ${sortable ? "touch-none cursor-grab active:cursor-grabbing" : ""} ${
         item.hidden || validity?.outOfWindow ? "border-warning-border bg-warning-soft/40" : "border-border bg-card"
       } ${isDragging ? "opacity-60" : ""}`}
     >
@@ -719,7 +730,7 @@ function PlaylistItemRow({
             <p className="truncate font-medium text-foreground">{label}</p>
             <p className="truncate text-xs text-muted-foreground">
               {sourceLabel}
-              {item.durationSeconds != null && ` · ${item.durationSeconds}s`}
+              {shownDurationSeconds != null && ` · ${shownDurationSeconds}s`}
               {item.hidden && " · escondido"}
             </p>
             {validity && <p className={`truncate text-xs ${validity.outOfWindow ? "text-warning" : "text-muted-foreground"}`}>{validity.label}</p>}
@@ -743,21 +754,63 @@ function PlaylistItemRow({
   );
 }
 
+// Tipo do item pra resumo/busca/tempo na lista do admin — mesmo critério da TV (get-output-state):
+// arquivo local ou mídia da biblioteca com content-type de imagem = imagem, o resto = vídeo.
+type AdminItemKind = "image" | "video" | "webpage" | "news" | "agenda-event";
+
+function classifyAdminItem(item: BroadcastPlaylistItemRecord, itemMedia: PickableMedia | null): AdminItemKind {
+  if (item.sourceType === "webpage") return "webpage";
+  if (item.sourceType === "news") return "news";
+  if (item.sourceType === "agenda-event") return "agenda-event";
+  const extension = item.relativePath ? item.relativePath.slice(item.relativePath.lastIndexOf(".")) : "";
+  const contentType = item.sourceType === "local" ? streamableContentTypeForExtension(extension) : itemMedia?.contentType ?? null;
+  return contentType?.startsWith("image/") ? "image" : "video";
+}
+
+const ADMIN_ITEM_KIND_LABELS: Record<AdminItemKind, [string, string]> = {
+  image: ["imagem", "imagens"],
+  video: ["vídeo", "vídeos"],
+  webpage: ["página web", "páginas web"],
+  news: ["bloco de notícias", "blocos de notícias"],
+  "agenda-event": ["evento", "eventos"],
+};
+
+function itemSearchText(item: BroadcastPlaylistItemRecord, agendaEventById: Record<string, BroadcastAgendaEventRecord>): string {
+  const eventTitle = item.agendaEventId ? agendaEventById[item.agendaEventId]?.title : null;
+  return [item.title, item.relativePath, item.url, eventTitle].filter(Boolean).join(" ").toLowerCase();
+}
+
+// Acima disto a lista vira "lista longa" (v1.12): resumo por tipo, busca e páginas de
+// LONG_LIST_PAGE itens. Pedido explícito: "A UI/UX da playlist ficou bem ruim com as 700 imagens
+// inseridas" — 700 linhas arrastáveis, cada uma com menu e formulário, travavam a aba.
+const LONG_LIST_THRESHOLD = 30;
+const LONG_LIST_PAGE = 50;
+
 // Arrasta pra reordenar (SortableList, ver sortable-list.tsx) — mantém uma ordem local otimista
 // (order) que reage na hora ao arrasto, sem esperar o servidor confirmar; o formulário escondido
 // dispara reorderPlaylistItemsAction de verdade (mesmo mecanismo de "reenviar a lista inteira" de
 // antes) via requestSubmit() logo depois. serverOrder ressincroniza a ordem local sempre que a
 // playlist muda de fora (item adicionado/removido, ou o servidor confirmando o próprio drag).
+//
+// Lista longa (v1.12): só as primeiras `visibleCount` linhas são montadas. Sem busca, elas são um
+// PREFIXO da ordem, então arrastar entre elas continua valendo (o resto da ordem vai junto, intacto).
+// Com busca ativa, ou com a playlist em ordem aleatória por tela, as linhas ficam fixas.
 export function SortablePlaylistItems({
   playlistId,
   items,
   itemMediaById,
   agendaEventById,
+  shuffle = false,
+  imageSecondsOverride = null,
 }: {
   playlistId: string;
   items: BroadcastPlaylistItemRecord[];
   itemMediaById: Record<string, PickableMedia | null>;
   agendaEventById: Record<string, BroadcastAgendaEventRecord>;
+  // Playlist em ordem aleatória por tela (v1.12) — a ordem da lista não vale na TV, então não há
+  // o que arrastar.
+  shuffle?: boolean;
+  imageSecondsOverride?: number | null;
 }) {
   const [state, formAction, pending] = useActionState(reorderPlaylistItemsAction, initialState);
   // Sem successMessage quando aplicado de verdade (silencioso, como sempre foi — o arrasto já é o
@@ -781,10 +834,55 @@ export function SortablePlaylistItems({
   }
   const itemById = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
 
-  function handleReorder(nextOrder: string[]) {
+  const [query, setQuery] = useState("");
+  const [visibleCount, setVisibleCount] = useState(LONG_LIST_PAGE);
+  const isLong = order.length > LONG_LIST_THRESHOLD;
+  const normalizedQuery = query.trim().toLowerCase();
+
+  const searchTextById = useMemo(
+    () => (isLong ? new Map(items.map((item) => [item.id, itemSearchText(item, agendaEventById)])) : null),
+    [isLong, items, agendaEventById],
+  );
+  const filteredIds = normalizedQuery && searchTextById ? order.filter((id) => searchTextById.get(id)?.includes(normalizedQuery)) : order;
+  const shownIds = isLong ? filteredIds.slice(0, visibleCount) : filteredIds;
+  const canDrag = !shuffle && !normalizedQuery;
+
+  const kindSummary = useMemo(() => {
+    if (!isLong) return null;
+    const counts = new Map<AdminItemKind, number>();
+    for (const item of items) {
+      const kind = classifyAdminItem(item, itemMediaById[item.id] ?? null);
+      counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    }
+    return [...counts.entries()].map(([kind, count]) => `${count} ${ADMIN_ITEM_KIND_LABELS[kind][count === 1 ? 0 : 1]}`).join(" · ");
+  }, [isLong, items, itemMediaById]);
+
+  function handleReorder(nextShownOrder: string[]) {
+    // shownIds é prefixo de `order` quando dá pra arrastar (sem busca) — o resto segue igual.
+    const nextOrder = [...nextShownOrder, ...order.slice(nextShownOrder.length)];
     setOrder(nextOrder);
     if (itemIdsInputRef.current) itemIdsInputRef.current.value = JSON.stringify(nextOrder);
     formRef.current?.requestSubmit();
+  }
+
+  function renderRow(id: string, sortableProps: SortableRowRenderProps | null) {
+    const item = itemById.get(id);
+    if (!item) return null;
+    return (
+      <PlaylistItemRow
+        key={sortableProps ? undefined : id}
+        item={item}
+        itemMedia={itemMediaById[item.id] ?? null}
+        agendaEventById={agendaEventById}
+        dragHandle={sortableProps?.dragHandle ?? null}
+        dragRootProps={sortableProps?.dragRootProps ?? {}}
+        setNodeRef={sortableProps?.setNodeRef ?? (() => {})}
+        style={sortableProps?.style ?? {}}
+        isDragging={sortableProps?.isDragging ?? false}
+        sortable={sortableProps != null}
+        imageSecondsOverride={imageSecondsOverride}
+      />
+    );
   }
 
   return (
@@ -793,24 +891,45 @@ export function SortablePlaylistItems({
         <input type="hidden" name="playlistId" value={playlistId} />
         <input type="hidden" name="itemIds" ref={itemIdsInputRef} defaultValue={JSON.stringify(serverOrder)} />
       </form>
-      <SortableList ids={order} onReorder={handleReorder}>
-        {(id, { setNodeRef, style, dragRootProps, dragHandle, isDragging }) => {
-          const item = itemById.get(id);
-          if (!item) return null;
-          return (
-            <PlaylistItemRow
-              item={item}
-              itemMedia={itemMediaById[item.id] ?? null}
-              agendaEventById={agendaEventById}
-              dragHandle={dragHandle}
-              dragRootProps={dragRootProps}
-              setNodeRef={setNodeRef}
-              style={style}
-              isDragging={isDragging}
-            />
-          );
-        }}
-      </SortableList>
+      {isLong && (
+        <div className="space-y-2">
+          <p className="text-xs text-muted-foreground">
+            {order.length} itens · {kindSummary}
+          </p>
+          <Input
+            type="search"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setVisibleCount(LONG_LIST_PAGE);
+            }}
+            placeholder="Buscar pelo nome do arquivo ou título"
+            aria-label="Buscar item da playlist"
+          />
+          {normalizedQuery && (
+            <p className="text-xs text-muted-foreground">
+              {filteredIds.length} {filteredIds.length === 1 ? "item encontrado" : "itens encontrados"}
+            </p>
+          )}
+        </div>
+      )}
+      {canDrag ? (
+        <SortableList ids={shownIds} onReorder={handleReorder}>
+          {(id, sortableProps) => renderRow(id, sortableProps)}
+        </SortableList>
+      ) : (
+        <div className="space-y-2">{shownIds.map((id) => renderRow(id, null))}</div>
+      )}
+      {isLong && shownIds.length < filteredIds.length && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={() => setVisibleCount((count) => count + LONG_LIST_PAGE)}>
+            Mostrar mais {Math.min(LONG_LIST_PAGE, filteredIds.length - shownIds.length)}
+          </Button>
+          <span className="text-xs text-muted-foreground">
+            Mostrando {shownIds.length} de {filteredIds.length}
+          </span>
+        </div>
+      )}
     </div>
   );
 }
@@ -1471,15 +1590,54 @@ function PlaylistSlideshowForm({ playlist }: { playlist: BroadcastPlaylistRecord
         <ChevronDown className="size-4 transition-transform group-open:rotate-180" aria-hidden="true" />
       </summary>
       <form
-        key={[playlist.slideshowMotion, playlist.slideshowMotionStrength, playlist.slideshowTransition, playlist.slideshowTransitionMs].join("|")}
+        key={[
+          playlist.slideshowMotion,
+          playlist.slideshowMotionStrength,
+          playlist.slideshowTransition,
+          playlist.slideshowTransitionMs,
+          playlist.slideshowImageSeconds,
+          playlist.slideshowShuffle,
+        ].join("|")}
         action={formAction}
         className="space-y-3 border-t border-border/60 p-3"
       >
         <input type="hidden" name="playlistId" value={playlist.id} />
         <p className="text-xs text-muted-foreground">
-          Vale para todas as imagens desta playlist (vídeos não mudam). Uma playlist só de imagens toca como slideshow, cada uma pelo tempo definido no item.
+          Vale para todas as imagens desta playlist (vídeos não mudam). Uma playlist só de imagens toca como slideshow.
         </p>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {/* v1.12 — pedido explícito: o tempo de cada imagem vai aqui, não imagem por imagem. */}
+          <div className="space-y-1">
+            <label className="text-xs font-medium text-muted-foreground" htmlFor={`${idPrefix}-image-seconds`}>
+              Tempo de cada imagem (segundos)
+            </label>
+            <Input
+              id={`${idPrefix}-image-seconds`}
+              name="imageSeconds"
+              type="number"
+              inputMode="numeric"
+              min={SLIDESHOW_IMAGE_SECONDS_MIN}
+              max={SLIDESHOW_IMAGE_SECONDS_MAX}
+              step={1}
+              placeholder="Usar o tempo de cada item"
+              defaultValue={playlist.slideshowImageSeconds ?? ""}
+            />
+            <p className="text-xs text-muted-foreground">Vale para todas as imagens, por cima do tempo de cada item. Vazio = o de cada item.</p>
+          </div>
+          <div className="space-y-1">
+            <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+              <input
+                type="checkbox"
+                name="shuffle"
+                defaultChecked={playlist.slideshowShuffle}
+                className="size-4 shrink-0 rounded border-border"
+              />
+              Ordem aleatória em cada tela
+            </label>
+            <p className="text-xs text-muted-foreground">
+              Cada tela sorteia a própria ordem e troca sozinha, sem sincronizar com as outras. A ordem da lista deixa de valer.
+            </p>
+          </div>
           <div className="space-y-1">
             <label className="text-xs font-medium text-muted-foreground" htmlFor={`${idPrefix}-motion`}>Movimento da imagem</label>
             <Select name="motion" defaultValue={playlist.slideshowMotion}>
@@ -1631,13 +1789,19 @@ function PlaylistCard({
         <CardContent className="space-y-4">
           <div className="space-y-1.5">
             <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Itens</p>
-            <p className="text-xs text-muted-foreground">A ordem aqui é a ordem de reprodução na tela.</p>
+            <p className="text-xs text-muted-foreground">
+              {playlist.slideshowShuffle
+                ? "Ordem aleatória em cada tela — a ordem desta lista não vale na TV."
+                : "A ordem aqui é a ordem de reprodução na tela."}
+            </p>
             {items.length > 0 ? (
               <SortablePlaylistItems
                 playlistId={playlist.id}
                 items={items}
                 itemMediaById={itemMediaById}
                 agendaEventById={agendaEventById}
+                shuffle={playlist.slideshowShuffle}
+                imageSecondsOverride={playlist.slideshowImageSeconds}
               />
             ) : (
               <p className="text-xs text-muted-foreground">
